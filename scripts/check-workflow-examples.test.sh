@@ -72,12 +72,20 @@ for f in "$d"/.github/workflows/*.yml; do
 done
 expect_fail "$d" "isn't a commit SHA followed by a '# v<version>' comment"
 
+d=$(fresh moved-action)
+edit "$d/README.md" 's|uses: ply-3/ply@|uses: other/ply@|'
+expect_fail "$d" "has no ply-3/ply@v<version> example"
+
+d=$(fresh mixed-action)
+echo '    - uses: other/ply@v0.1.1' >>"$d/README.md"
+expect_fail "$d" "has a Ply Action outside ply-3/ply"
+
 d=$(fresh readme-tag)
-edit "$d/README.md" 's/innerply\/ply@v[0-9][0-9.]*/innerply\/ply@v0.0.1/g'
+edit "$d/README.md" 's/ply-3\/ply@v[0-9][0-9.]*/ply-3\/ply@v0.0.1/g'
 expect_fail "$d" "name more than one release"
 
 d=$(fresh readme-release-link)
-edit "$d/README.md" 's/innerply\/ply\/releases\/tag\/v[0-9][0-9.]*/innerply\/ply\/releases\/tag\/v0.0.1/'
+edit "$d/README.md" 's/ply-3\/ply\/releases\/tag\/v[0-9][0-9.]*/ply-3\/ply\/releases\/tag\/v0.0.1/'
 expect_fail "$d" "name more than one release"
 
 d=$(fresh docs-header)
@@ -89,8 +97,8 @@ edit "$d/web/docs/index.html" '/class="brand-pkg">/d'
 expect_fail "$d" "should have one brand-pkg version in its header"
 
 d=$(fresh tag-ahead)
-edit "$d/README.md" 's/innerply\/ply@v[0-9][0-9.]*/innerply\/ply@v99.0.0/g'
-edit "$d/README.md" 's/innerply\/ply\/releases\/tag\/v[0-9][0-9.]*/innerply\/ply\/releases\/tag\/v99.0.0/g'
+edit "$d/README.md" 's/ply-3\/ply@v[0-9][0-9.]*/ply-3\/ply@v99.0.0/g'
+edit "$d/README.md" 's/ply-3\/ply\/releases\/tag\/v[0-9][0-9.]*/ply-3\/ply\/releases\/tag\/v99.0.0/g'
 edit "$d/web/docs/index.html" 's/\(class="brand-pkg">\)[^<]*/\1v99.0.0/'
 expect_fail "$d" "the examples name v99.0.0, but the workspace version in Cargo.toml is"
 
@@ -104,8 +112,8 @@ expect_fail "$d" "but the workspace version in Cargo.toml is 99.0.0"
 # passes; see the check's comment.
 d=$(fresh release-pr)
 edit "$d/Cargo.toml" '/^\[workspace.package\]/,/^\[/s/^version *= *".*"$/version = "99.0.0"/'
-edit "$d/README.md" 's/innerply\/ply@v[0-9][0-9.]*/innerply\/ply@v99.0.0/g'
-edit "$d/README.md" 's/innerply\/ply\/releases\/tag\/v[0-9][0-9.]*/innerply\/ply\/releases\/tag\/v99.0.0/g'
+edit "$d/README.md" 's/ply-3\/ply@v[0-9][0-9.]*/ply-3\/ply@v99.0.0/g'
+edit "$d/README.md" 's/ply-3\/ply\/releases\/tag\/v[0-9][0-9.]*/ply-3\/ply\/releases\/tag\/v99.0.0/g'
 edit "$d/web/docs/index.html" 's/\(class="brand-pkg">\)[^<]*/\1v99.0.0/'
 expect_pass "$d"
 

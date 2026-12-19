@@ -1,11 +1,13 @@
-# Ply
+# Ply³
+
+Ply³ (Ply Cubed) ships the `ply` command.
 
 > **When a pull request changes code that your docs describe, Ply shows the reviewer which docs.**
 > Plain Markdown in git, linked to real symbols, files, and tests in your codebase. Ply reports drift in the pull request, in your editor, and in a local or static docs site. Agents that `AGENTS.md` tells to run `ply context` get the docs for the files they edit.
 
 [**Interactive walkthrough**](https://innerply-2gazdxjhqq-uc.a.run.app/#demo)
 
-**Docs site:** https://innerply.github.io/ply/docs/ shows this repository's docs, the context that `ply context` gives an agent for each source file, the doc-to-code graph, and the roadmap. Ply builds it on every push to `main`.
+**Docs site:** https://ply-3.github.io/ply/docs/ shows this repository's docs, the context that `ply context` gives an agent for each source file, the doc-to-code graph, and the roadmap. Ply builds it on every push to `main`.
 
 ---
 
@@ -32,18 +34,18 @@ Ply doesn't judge whether a doc is still true. It reports that the code a doc ci
 
 ## Install
 
-On Linux or macOS, install the latest [release](https://github.com/innerply/ply/releases). You don't need Rust:
+On Linux or macOS, install the latest [release](https://github.com/ply-3/ply/releases). You don't need Rust:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/innerply/ply/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/ply-3/ply/main/scripts/install.sh | sh
 ```
 
-[The script](./scripts/install.sh) checks the archive's SHA-256 checksum and writes `ply` to `~/.local/bin`. To pick a version or a folder, set `PLY_VERSION` or `PLY_INSTALL_DIR` for `sh`. To check who built an archive that you downloaded yourself, run `gh attestation verify ply-<target>.tar.gz --repo innerply/ply`.
+[The script](./scripts/install.sh) checks the archive's SHA-256 checksum and writes `ply` to `~/.local/bin`. To pick a version or a folder, set `PLY_VERSION` or `PLY_INSTALL_DIR` for `sh`. To check who built an archive that you downloaded yourself, run `gh attestation verify ply-<target>.tar.gz --repo ply-3/ply`.
 
 To build the newest code on `main` instead, use Rust 1.90 or later. CI builds Ply with that version on every pull request:
 
 ```bash
-cargo install --locked --git https://github.com/innerply/ply ply-cli
+cargo install --locked --git https://github.com/ply-3/ply ply-cli
 ```
 
 ---
@@ -335,7 +337,7 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: innerply/ply@v0.1.1
+      - uses: ply-3/ply@v0.1.1
 ```
 
 The action needs the full history to find the merge base, so `fetch-depth: 0` is required. If the checkout is shallow, the action fails and says so. The action doesn't push or fetch, so `persist-credentials: false` keeps the token out of `.git/config` and costs nothing.
@@ -344,7 +346,7 @@ The action runs with a token that can write pull request comments. A tag can be 
 
 The action gets `ply` in one of two ways:
 
-- **Release tag**: if you pin the action to a release tag, such as `innerply/ply@v0.1.1`, it downloads the prebuilt binary for that tag and checks its SHA-256 checksum. The release workflow builds binaries for Linux and macOS on x86_64 and ARM64.
+- **Release tag**: if you pin the action to a release tag, such as `ply-3/ply@v0.1.1`, it downloads the prebuilt binary for that tag and checks its SHA-256 checksum. The release workflow builds binaries for Linux and macOS on x86_64 and ARM64.
 - **Branch or commit**: if you pin the action to a branch or a commit SHA, it builds `ply` from that source with the pinned Rust toolchain. The runner caches the binary by a hash of the source, so the build runs once for each version. It also caches the compiled dependencies by `Cargo.lock` and the toolchain, so a new version recompiles only Ply's own crates.
 
 GitHub scopes a cache to the branch that saved it, and a pull request can also restore caches from its base branch. A run on a pull request alone never fills the cache for the next pull request. To share it, also run the workflow on pushes to the default branch, with `base: ${{ github.event.before }}` and `comment: false` for that event. This repository's [`ply-report.yml`](.github/workflows/ply-report.yml) does that.
@@ -438,11 +440,11 @@ For the technical design, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ## Status and roadmap
 
-The latest release is [`v0.1.1`](https://github.com/innerply/ply/releases/tag/v0.1.1). In the roadmap and the specs, version labels such as v0.4 name milestones, not releases.
+The latest release is [`v0.1.1`](https://github.com/ply-3/ply/releases/tag/v0.1.1). In the roadmap and the specs, version labels such as v0.4 name milestones, not releases.
 
 The roadmap is in [docs/ROADMAP.md](./docs/ROADMAP.md). It lists what shipped on `main`, the next deliverables in build order with the gate for each, later work, and what is out of scope. It also gives the state of every spec step: shipped, next, later, or dropped.
 
-The [Roadmap tab](https://innerply.github.io/ply/docs/#/roadmap) of the docs site shows the same page, built from `main`.
+The [Roadmap tab](https://ply-3.github.io/ply/docs/#/roadmap) of the docs site shows the same page, built from `main`.
 
 ---
 

@@ -3,7 +3,7 @@
 # have Rust. It downloads the archive for this machine, checks its SHA-256, and
 # writes one file.
 #
-#   curl -fsSL https://raw.githubusercontent.com/innerply/ply/main/scripts/install.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/ply-3/ply/main/scripts/install.sh | sh
 #
 # The checksum comes from the same release as the archive, so it shows that the
 # download is intact, not who built it. To check who built it, run
@@ -12,7 +12,7 @@
 # Environment:
 #   PLY_VERSION           release tag to install, such as v0.1.0 (default: latest)
 #   PLY_INSTALL_DIR       directory that receives `ply` (default: ~/.local/bin)
-#   PLY_RELEASE_BASE_URL  override of https://github.com/innerply/ply/releases
+#   PLY_RELEASE_BASE_URL  override of https://github.com/ply-3/ply/releases
 set -eu
 
 fail() {
@@ -32,7 +32,7 @@ target() {
     Linux/aarch64 | Linux/arm64) echo aarch64-unknown-linux-musl ;;
     Darwin/x86_64) echo x86_64-apple-darwin ;;
     Darwin/arm64) echo aarch64-apple-darwin ;;
-    *) fail "no prebuilt binary for $os on $arch. Build from source: cargo install --locked --git https://github.com/innerply/ply ply-cli" ;;
+    *) fail "no prebuilt binary for $os on $arch. Build from source: cargo install --locked --git https://github.com/ply-3/ply ply-cli" ;;
   esac
 }
 
@@ -50,7 +50,7 @@ main() {
   command -v curl >/dev/null 2>&1 || fail "curl is required"
   command -v tar >/dev/null 2>&1 || fail "tar is required"
   asset="ply-$(target).tar.gz"
-  base=${PLY_RELEASE_BASE_URL:-https://github.com/innerply/ply/releases}
+  base=${PLY_RELEASE_BASE_URL:-https://github.com/ply-3/ply/releases}
   version=${PLY_VERSION:-}
   if [ -n "$version" ]; then
     url="$base/download/$version/$asset"
@@ -63,7 +63,7 @@ main() {
   trap 'rm -rf "$work"' EXIT
   echo "Downloading $url"
   curl -fsSL --retry 3 -o "$work/$asset" "$url" ||
-    fail "can't download $url. Check that the release exists: https://github.com/innerply/ply/releases"
+    fail "can't download $url. Check that the release exists: https://github.com/ply-3/ply/releases"
   curl -fsSL --retry 3 -o "$work/$asset.sha256" "$url.sha256" ||
     fail "can't download $asset.sha256, so the archive can't be verified"
   # A checksum file that names another file would leave the archive unchecked.
