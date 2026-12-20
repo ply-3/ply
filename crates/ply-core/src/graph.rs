@@ -784,8 +784,7 @@ impl KnowledgeGraph {
                 });
                 coverage.targets.len() - 1
             });
-            coverage.targets[at].indexed |=
-                !syms.symbols_in_paths(std::slice::from_ref(path)).is_empty();
+            coverage.targets[at].indexed |= syms.has_symbol_in(path);
             target_of.push(at);
         }
         let link_targets = self.link_targets(repo_root, target_paths);

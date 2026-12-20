@@ -269,6 +269,30 @@ fn snapshot_lists_files_from_every_adapter() {
     assert_eq!(files, ["src/a.rs", "src/job.rb", "src/pay.rs"]);
 }
 
+/// A file that only re-exports others declares nothing, and a doc can still
+/// govern it.
+#[test]
+fn snapshot_lists_a_linked_file_that_declares_no_symbol() {
+    let repo = context_fixture("no-symbols");
+    repo.write("src/index.ts", "export * from \"./pay\";\n");
+    repo.write(
+        "docs/exports.md",
+        &doc(
+            "spec/exports",
+            "spec",
+            "active",
+            "[[file:src/index.ts]] is the whole API.",
+        ),
+    );
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    let file = (snap.context.files.iter())
+        .find(|f| f.path == "src/index.ts")
+        .unwrap();
+    assert_eq!(file.linked_docs, 1);
+    let bundle = snap.bundle_markdown(file.bundle).unwrap();
+    assert!(bundle.contains("is the whole API."), "{bundle}");
+}
+
 /// The graph exists to show which docs constrain the same code. If anchors
 /// joined on their text, two docs that name one function differently would
 /// look unrelated, and the overlap that matters most would be invisible.
