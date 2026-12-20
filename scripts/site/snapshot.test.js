@@ -18,16 +18,13 @@ for (const file of data.files) {
   assert.deepEqual(json.slices.map(s => s.doc_id), file.slices.map(s => s.doc_id), file.path);
 }
 
-// Agents changing the serialized inputs need the rule in full. Unrelated
-// edits still see its name without paying for the body in every bundle.
-const pages = slice => slice.doc_id === 'contract/pages';
+// The serializer must be linked directly so agents know why this rule applies.
 const source = data.files.find(file => file.path === 'crates/ply-ui/src/snapshot.rs');
-const rule = source.slices.find(pages);
+const rule = source.slices.find(slice => slice.doc_id === 'contract/pages');
 assert.equal(rule?.authority, 'binding');
 assert.equal(rule.editable_by_agent, false);
 assert.equal(rule.partial, false);
-const unrelated = data.files.find(file => file.path === 'crates/ply-core/src/lib.rs');
-assert.ok(!unrelated.slices.some(pages) && unrelated.omitted.some(pages));
+assert.ok(rule.relevance.some(link => link.origin === 'mapping'));
 
 const encode = value => `window.PLY_SITE = ${JSON.stringify(value)};`;
 assert.throws(() => readSite('window.OTHER = {};'), /PLY_SITE/);

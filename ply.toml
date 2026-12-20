@@ -11,5 +11,4 @@ body_drift = "warn"
 [agent]
 default_token_budget = 6000
 exclude_kinds = ["scratch"]
-# Repo-wide rules apply everywhere. Pages has explicit targets in .ply/links.toml.
-always_include_kinds = ["invariant"]
+always_include_kinds = ["invariant", "contract"]
