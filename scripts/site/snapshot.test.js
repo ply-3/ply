@@ -54,9 +54,12 @@ assert.throws(() => readSite(encode({ ...data, repo_url: 'https://example.org' }
 // A missing state can make a drifted edge look clean. A missing permission
 // can make a binding slice look editable. Fail before either reaches Pages.
 const unlocked = readSite(read('site-data.js'));
-const invariant = unlocked.files.flatMap(file => file.slices).find(slice => slice.kind === 'invariant');
-invariant.editable_by_agent = true;
-assert.throws(() => readSite(encode(unlocked)), /must be read-only/);
+// Kind and authority can independently block an agent from editing.
+const slice = unlocked.files.find(file => file.slices.length).slices[0];
+for (const [kind, authority] of [['invariant', 'advisory'], ['contract', 'advisory'], ['doc', 'binding']]) {
+  Object.assign(slice, { kind, authority, editable_by_agent: true });
+  assert.throws(() => readSite(encode(unlocked)), /must be read-only/);
+}
 delete data.graph.edges[0].state;
 assert.throws(() => readSite(encode(data)), /edges\[0\]\.state/);
 const fresh = readSite(read('site-data.js'));

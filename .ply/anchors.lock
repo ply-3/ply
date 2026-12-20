@@ -590,7 +590,7 @@
 {"bind":"adr/004-apache-2-license","anchor":"file:deny.toml","content":"47a5f7e728376a22","rules":"file-1"}
 {"bind":"contract/pages","anchor":"file:scripts/site/build-docs.js","content":"e1e51f91314d1154","rules":"file-1"}
 {"bind":"contract/pages","anchor":"file:scripts/site/snapshot.js","content":"e29d26f2bb3d06ab","rules":"file-1"}
-{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.test.js","content":"0d6795278b5ad8a1","rules":"file-1"}
+{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.test.js","content":"021d5646b5e24aba","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:.github/workflows/ply-report.yml","content":"a83b960fa6487683","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:.github/workflows/release.yml","content":"34f5b472d8c4c8f1","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:action.yml","content":"f5bec89dc36697da","rules":"file-1"}
