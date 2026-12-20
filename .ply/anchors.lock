@@ -1,4 +1,5 @@
 {"ply_lock":5}
+{"doc":"contract/pages","text":"3ad3f6b03b269b1d","rules":"doc-2"}
 {"doc":"inv/agent-authority-boundaries","text":"87248c147788ed6a","rules":"doc-2"}
 {"doc":"inv/zero-ceremony","text":"ebcb989fa8667fec","rules":"doc-2"}
 {"bind":"adr/002-lock-as-ledger-and-evidence-tiers","anchor":"sym:SymbolIndex::build_from_repo","symbol":"ply_ast::SymbolIndex::build_from_repo","sig":"18f625d552f9744e","body":"daab5b98827c632a","rules":"rust-1","src":"bcef115791d922f5"}
@@ -587,6 +588,9 @@
 {"bind":"adr/004-apache-2-license","anchor":"file:LICENSING.md","content":"e88be9d5cfb4bd4c","rules":"file-1"}
 {"bind":"adr/004-apache-2-license","anchor":"file:NOTICE","content":"9a9399e21e4d9296","rules":"file-1"}
 {"bind":"adr/004-apache-2-license","anchor":"file:deny.toml","content":"47a5f7e728376a22","rules":"file-1"}
+{"bind":"contract/pages","anchor":"file:scripts/site/build-docs.js","content":"e1e51f91314d1154","rules":"file-1"}
+{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.js","content":"38f58a382f186d94","rules":"file-1"}
+{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.test.js","content":"53ae263101f125bb","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:.github/workflows/ply-report.yml","content":"a83b960fa6487683","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:.github/workflows/release.yml","content":"34f5b472d8c4c8f1","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:action.yml","content":"f5bec89dc36697da","rules":"file-1"}

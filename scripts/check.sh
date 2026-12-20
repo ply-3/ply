@@ -60,6 +60,9 @@ if command -v node >/dev/null 2>&1; then
   node scripts/site/steps.test.js target/debug/ply
   node scripts/site/context.test.js
   node scripts/site/header.test.js
+  step "Published Pages snapshot and agent downloads"
+  node scripts/site/build-docs.js --out target/site-contract
+  node scripts/site/snapshot.test.js target/site-contract
 else
   echo "node is not installed, so the roadmap's step states are unchecked" >&2
   exit 1

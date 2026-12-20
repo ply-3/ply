@@ -4,6 +4,7 @@ This is **ply-3/ply**, the public Apache-2.0 repository for Ply³. The command s
 Check `git remote get-url origin` and `git status -sb` before editing. Directory names can be stale.
 
 - Follow [ADR-006](docs/adrs/006-open-core-scope.md) for scope. Local capabilities, public formats, the PR Action, static docs and their snapshot belong here. Hosted services and the homepage live elsewhere. `web/landing/` only redirects.
+- For Pages, read [the snapshot contract](docs/contracts/pages.md) before changing the publisher or any serialized fields. Run `node scripts/site/snapshot.test.js target/site-contract` after rebuilding the site there.
 - Read [the roadmap](docs/ROADMAP.md) and the relevant spec for current work. Record durable decisions in ADRs and progress in specs. Keep session history in the PR.
 - Treat active invariants and contracts as binding. Surface conflicts with implementation or proposals before changing intent.
 
