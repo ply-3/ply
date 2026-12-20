@@ -2,9 +2,10 @@
 
 Usage: PLY_BIN=<pinned ply> OPEN_REPO=<OpenSpec clone> python3 selftest.py
 
-It checks five things:
+It checks six things:
 - The core tasks, cases and prompts are the ones that the Codex pilot froze.
 - `report.py` gives the Codex pilot's published numbers from its saved rows.
+- `report.py` gives the Claude run's stored tables from its saved rows.
 - The count of paths outside the checkout finds the known ones and no others.
 - A stand-in agent that solves each task passes every arm, and the wrong arm
   changes what it can cite.
@@ -29,6 +30,16 @@ for cell in ['| Fully correct implementations | 15/16 | 16/16 |', '| Documented 
              '| Uncached input + output tokens | 182K | 139K |', '-24.8% (10/16 lower)']:
     assert cell in tables, cell
 print('ok   the report reproduces the Codex pilot')
+
+# The stored tables are what the stored rows give, so neither can change alone.
+tables = report.build(report.read_rows(HERE / 'claude/runs.csv'), report.CLAUDE_TITLE)
+assert tables == (HERE / 'claude/tables.md').read_text(), 'claude/tables.md is not what claude/runs.csv gives'
+for cell in ['| Fully correct implementations | 24/24 | 24/24 | 24/24 | 24/24 | 24/24 |',
+             '| Cited governing document | 15/24 | 20/24 | 24/24 | 18/24 | 13/24 |',
+             '| Total tokens | 2.12M | 1.98M | 1.37M | 1.94M | 1.90M |', '| Cost in USD | 1.76 | 1.66 | 1.29 | 1.62 | 1.52 |',
+             '| rg + Ply against rg alone | -35.4% (21/24 lower) |', '3 of 24 sessions that could choose ran `ply search`']:
+    assert cell in tables, cell
+print('ok   the report reproduces the Claude run')
 
 
 def named(*calls):

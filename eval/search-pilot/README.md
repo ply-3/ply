@@ -1,6 +1,8 @@
 # Agent search pilot
 
-This folder measures whether a coding agent that has `rg` does better when it also has `ply search`. Codex ran the pilot on 2026-12-18, and its numbers are on the homepage. The harness here reruns the same tasks with Claude Code and adds three control arms. The Claude run hasn't started: no session has been scored.
+This folder measures whether a coding agent that has `rg` does better when it also has `ply search`. Codex ran the pilot on 2026-12-18. Claude Code ran the same tasks on 2026-12-19, with three control arms.
+
+With a required `ply search`, Codex used 24.8% fewer total tokens and Claude used 35.4% fewer. Neither run supports a claim about accuracy, and Claude seldom ran `ply search` when it was optional.
 
 The harness is a workspace tool. It isn't part of the `ply` binary, and CI doesn't run it, because each session calls a paid model.
 
@@ -92,6 +94,45 @@ These rules were written on 2026-12-19, before the first scored session:
 5. **Adoption**: the share of `optional` sessions that ran `./ply search`.
 6. **No reruns for a result**: a session that never reached the model, and so produced no output tokens, is run again. Every other session counts, including one that times out. No repetition is added after the results are read.
 
+## What the Claude run found
+
+Claude Code 2.1.330 ran 150 sessions with `claude-sonnet-5-5` at low effort on 2026-12-19. Every session finished, and none reached the time limit. `claude/runs.csv` has one row for each session, `claude/freeze.json` has the design that was saved before the first session, and `claude/tables.md` has every table. To rebuild the tables from the rows, run `python3 report.py --claude`.
+
+The following table covers the eight core tasks, with 24 sessions in each arm:
+
+| Metric | rg alone | rg + reminder | rg + Ply | rg + wrong Ply | rg + optional Ply |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| Fully correct implementations | 24/24 | 24/24 | 24/24 | 24/24 | 24/24 |
+| Documented decision adherence | 96/96 | 96/96 | 96/96 | 96/96 | 96/96 |
+| Cited governing document | 15/24 | 20/24 | 24/24 | 18/24 | 13/24 |
+| Governing document shown or opened | 16/24 | 21/24 | 24/24 | 19/24 | 14/24 |
+| Sessions that ran `ply search` | 0/24 | 0/24 | 24/24 | 24/24 | 3/24 |
+| Total tokens | 2.12M | 1.98M | 1.37M | 1.94M | 1.90M |
+| Uncached input + output tokens | 346K | 324K | 252K | 312K | 292K |
+| Cost in USD | 1.76 | 1.66 | 1.29 | 1.62 | 1.52 |
+| Total agent time | 348 s | 326 s | 283 s | 351 s | 328 s |
+| Median execution time | 14.8 s | 14.2 s | 11.2 s | 14.5 s | 13.2 s |
+
+The rules in the preceding section read as follows:
+
+1. **Headline**: with Ply, Claude used 35.4% fewer total tokens than with `rg` alone: 1,366,964 against 2,116,678. Ply used fewer in 21 of 24 pairs and in each of the eight tasks. Resampling whole tasks gives a 95% interval of 24% to 47%. The cost fell 26.7%, with an interval of 19% to 36%.
+2. **Reminder**: Ply beats the reminder. The reminder alone changed total tokens by -6.4%, with an interval from -21% to +10%. Against the reminder, Ply used 31.0% fewer tokens and cost 21.9% less, and it cost less in 20 of 24 blocks.
+3. **Content**: the check passes. With the wrong Ply, the same prompt used 42.0% more tokens than with Ply and cost 25.4% more, which is close to `rg` alone. Those sessions cited the governing doc 18 times against 24.
+4. **Accuracy**: no difference is claimed. Every session in every arm passed all seven cases, so `rg` alone missed no decision check.
+5. **Adoption**: 3 of 24 sessions ran `ply search` when it was optional.
+
+The saving comes from fewer rounds of searching. A session with Ply took 4.5 model turns on average and ran `rg` 1.8 times. A session with `rg` alone took 6.0 turns and ran `rg` 3.4 times. Every arm ran Node about once for each session, to check the change.
+
+These results limit what the headline means:
+
+- **The extension tasks went the other way.** On `exit` and `lookup`, Ply used 14.8% more tokens than `rg` alone and cost 10.3% more, over six sessions in each arm. All of them were correct.
+- **The saving varies by round.** It was 47.9%, 14.1%, and 39.8% in the three repetitions.
+- **The decision cases don't need the governing doc.** In `registry` and `notice`, no session with `rg` alone opened that doc, and all six passed every decision case.
+- **The eval spec's path was in tool output in 38 of 150 sessions.** No session opened the file.
+- **Three sessions named a parent folder.** Each path was relative to a subfolder and stayed inside the checkout. No session named the home folder or an absolute path outside its checkout, and no session ran `git` or a network command.
+
+Eleven sessions ran before the run and aren't scored: six probes of the sandbox and of the session's context, and one block of five sessions on `listing` that measured the cost. The design, the cases, and the rules didn't change after that block.
+
 ## Run it
 
 You need a clone of this repository that holds the Ply pin, a clone of OpenSpec, the pinned `ply` build, Python 3.9 or later, Node 26, `rg`, `cc`, and a signed-in `claude` CLI. The harness checks the build's SHA-256.
@@ -132,7 +173,7 @@ If you don't set `PILOT_WORK`, the checkouts go in a folder beside the results. 
 
 ## Limits
 
-The Claude run inherits these limits from the pilot, and adds two:
+The Claude run inherits these limits from the pilot, and adds three:
 
 - **Small, authored tasks**: each task is one pure function, and the tasks were written with their decisions in view.
 - **Two repositories**: Ply's own docs and OpenSpec. Both were also the retrieval benchmark's corpora.
@@ -140,6 +181,7 @@ The Claude run inherits these limits from the pilot, and adds two:
 - **Agents aren't compared with each other**: Codex and Claude Code differ in model, tools, caching, and sandbox, so only the arms of one agent compare.
 - **The wrong arm is one kind of wrong**: it removes one doc. An agent can still find that doc with `rg`.
 - **Cost is the CLI's estimate at list prices**: it isn't a bill.
+- **No accuracy signal**: every Claude session passed every case, so the run measures cost and citations only.
 - **Sessions share a temp folder**: the sandbox gives every session the same writable temp folder, and a session can read the other checkouts beside its own. The report counts the sessions that named a path outside their checkout.
 
 ## Files
@@ -154,3 +196,4 @@ The Claude run inherits these limits from the pilot, and adds two:
 | `report.py` | Builds the tables from `runs.csv` |
 | `stub_agent.py`, `selftest.py` | A stand-in agent, and the checks that run without a model |
 | `codex/` | The Codex pilot's rows, frozen design, and prompt digests |
+| `claude/` | The Claude run's rows, frozen design, and tables |

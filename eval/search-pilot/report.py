@@ -3,6 +3,7 @@
 Usage:
   python3 report.py <results-dir>   writes <results-dir>/tables.md
   python3 report.py --codex         prints the Codex pilot's tables from codex/runs.csv
+  python3 report.py --claude        prints the Claude run's tables from claude/runs.csv
 """
 import csv
 import random
@@ -13,6 +14,7 @@ from pathlib import Path
 from design import ARMS, CORE, FIXTURES, HERE, TASKS
 
 TEXT = {'task', 'repo', 'set', 'arm', 'failed_cases', 'key_source', 'model', 'cli'}
+CLAUDE_TITLE = 'Claude run of the agent search pilot'
 COSTS = [('Total tokens', 'gross'), ('Uncached input + output tokens', 'uncached'),
          ('Cost in USD', 'cost_usd'), ('Agent time', 'seconds')]
 
@@ -77,8 +79,7 @@ def compare(rows, base, other, has_cost):
             continue
         lower = sum(b[key] < a[key] for a, b in pairs)
         cells.append(f"{pct(total([a for a, _ in pairs], key), total([b for _, b in pairs], key))} ({lower}/{len(pairs)} lower)")
-    key = 'cost_usd' if has_cost else 'gross'
-    return cells + [interval(pairs, key)]
+    return cells + [interval(pairs, 'gross')] + ([interval(pairs, 'cost_usd')] if has_cost else [])
 
 
 def behavior(rows, arms):
@@ -145,7 +146,8 @@ def build(rows, title):
     core = [r for r in rows if r['set'] == 'core']
     extension = [r for r in rows if r['set'] != 'core']
     wanted = [('rg', 'plus'), ('nudge', 'plus'), ('plus', 'wrong'), ('rg', 'optional'), ('rg', 'nudge')]
-    header = ['Comparison', *[label for label, _ in COSTS], '95% interval over tasks, ' + ('cost' if has_cost else 'tokens')]
+    header = ['Comparison', *[label for label, _ in COSTS], '95% interval over tasks, tokens',
+              *(['95% interval over tasks, cost'] if has_cost else [])]
     parts = [f'# {title}', '## Behavior on the core tasks', behavior(core, arms),
              '## Resource use on the core tasks', resources(core, arms, has_cost),
              '## Comparisons on the core tasks',
@@ -193,8 +195,10 @@ def build(rows, title):
 
 if __name__ == '__main__':
     if sys.argv[1] == '--codex':
-        print(build(read_rows(HERE / 'codex/runs.csv'), 'Codex pilot, 2026-12-18'))
+        print(build(read_rows(HERE / 'codex/runs.csv'), 'Codex pilot, 2026-12-18'), end='')
+    elif sys.argv[1] == '--claude':
+        print(build(read_rows(HERE / 'claude/runs.csv'), CLAUDE_TITLE), end='')
     else:
         out = Path(sys.argv[1]).resolve()
-        (out / 'tables.md').write_text(build(read_rows(out / 'runs.csv'), 'Claude run of the agent search pilot'))
+        (out / 'tables.md').write_text(build(read_rows(out / 'runs.csv'), CLAUDE_TITLE))
         print('wrote', out / 'tables.md')
