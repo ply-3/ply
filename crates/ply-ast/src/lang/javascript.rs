@@ -20,12 +20,17 @@ use tree_sitter::Node;
 
 use super::typescript::{self, function_value, wrapped_function};
 use super::{add, flush, named, Collector, Language, Manifests, Normalization, Pending};
+use crate::comment::Comments;
 
 pub struct JavaScript;
 
 impl Language for JavaScript {
     fn name(&self) -> &'static str {
         "JavaScript"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Slashes
     }
 
     fn hash_rules(&self) -> u32 {

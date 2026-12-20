@@ -103,11 +103,15 @@ pub struct BuildSummary {
 /// `out` must be missing, empty, or a directory that an earlier `ply build`
 /// wrote, so that a mistyped path never overwrites someone's files.
 ///
+/// The pages that Ply writes from the code hold its names and comments, and a
+/// team publishes the directory, so the site holds them only with
+/// `code_pages`.
+///
 /// # Errors
 ///
 /// Returns an error if `out` holds files that `ply build` did not write, if
 /// the snapshot cannot be built, or if a file cannot be written.
-pub fn build_site(root: &Path, out: &Path) -> Result<BuildSummary> {
+pub fn build_site(root: &Path, out: &Path, code_pages: bool) -> Result<BuildSummary> {
     // A cloned repository can ship `ply-site` as a link, or a "previous
     // build" whose files are links. Writing through either would let the
     // repository overwrite any file the user can write.
@@ -132,7 +136,10 @@ pub fn build_site(root: &Path, out: &Path) -> Result<BuildSummary> {
             );
         }
     }
-    let snapshot = snapshot_for_repo(root)?;
+    let mut snapshot = snapshot_for_repo(root)?;
+    if !code_pages {
+        snapshot.generated = None;
+    }
     let script = payload_script(&payload_json(&snapshot, None)?);
 
     fs::create_dir_all(out).with_context(|| format!("could not create `{}`", out.display()))?;

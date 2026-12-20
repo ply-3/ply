@@ -32,6 +32,7 @@ use tree_sitter::Node;
 use super::{
     add, flush, named, Collector, Emitter, Language, Manifests, Normalization, Pending, Structure,
 };
+use crate::comment::Comments;
 
 pub struct Go;
 
@@ -54,6 +55,10 @@ static NORMALIZATION: Normalization = Normalization {
 impl Language for Go {
     fn name(&self) -> &'static str {
         "Go"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Slashes
     }
 
     fn hash_rules(&self) -> u32 {

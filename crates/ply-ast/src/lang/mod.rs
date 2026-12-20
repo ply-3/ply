@@ -22,6 +22,7 @@ use std::path::{Path, PathBuf};
 use sha2::{Digest, Sha256};
 use tree_sitter::Node;
 
+use crate::comment::Comments;
 use crate::SymbolRecord;
 
 pub mod go;
@@ -77,6 +78,9 @@ pub fn supported_languages() -> Vec<&'static str> {
 pub trait Language: Sync {
     /// The name used in reports, for example `Rust`.
     fn name(&self) -> &'static str;
+
+    /// How an author describes a symbol in this language.
+    fn comments(&self) -> Comments;
 
     /// The version of the rules that turn this language's source into names
     /// and hashes: this adapter, its [`Normalization`], the shared hashing in

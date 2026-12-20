@@ -10,6 +10,7 @@ use std::path::Path;
 use tree_sitter::Node;
 
 use super::{Collector, Emitter, Item, Language, Manifests, Normalization};
+use crate::comment::Comments;
 
 pub struct Rust;
 
@@ -35,6 +36,10 @@ static NORMALIZATION: Normalization = Normalization {
 impl Language for Rust {
     fn name(&self) -> &'static str {
         "Rust"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Slashes
     }
 
     fn hash_rules(&self) -> u32 {

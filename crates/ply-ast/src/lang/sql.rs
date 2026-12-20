@@ -26,6 +26,7 @@ use tree_sitter::Node;
 use super::{
     add, flush, Collector, Emitter, Language, Manifests, Normalization, Pending, Structure,
 };
+use crate::comment::Comments;
 
 pub struct Sql;
 
@@ -47,6 +48,10 @@ static NORMALIZATION: Normalization = Normalization {
 impl Language for Sql {
     fn name(&self) -> &'static str {
         "SQL"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Dashes
     }
 
     fn hash_rules(&self) -> u32 {

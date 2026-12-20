@@ -21,6 +21,7 @@
 //! keyed by the file's content, and parses the files that the cache doesn't
 //! hold on every core.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -32,6 +33,7 @@ use tree_sitter::Parser;
 use walkdir::WalkDir;
 
 pub mod cache;
+pub mod comment;
 pub mod lang;
 
 pub use cache::CacheConfig;
@@ -1120,10 +1122,14 @@ fn normalize_rel_path(path: &Path) -> String {
 
 /// True when `file` is `query`, or when `query` is a directory that contains `file`.
 /// Both paths are repo-relative. A leading `./` on the query is ignored.
+///
+/// One context bundle calls this for every symbol, and a snapshot compiles a
+/// bundle for every file, so it copies neither path unless one holds a `\\`.
 pub fn path_matches(file: &Path, query: &str) -> bool {
-    let file = file.to_string_lossy().replace('\\', "/");
-    let normalized = query.replace('\\', "/");
-    let trimmed = normalized.trim_end_matches('/');
+    let file = file.to_string_lossy();
+    let file = forward_slashes(&file);
+    let query = forward_slashes(query);
+    let trimmed = query.trim_end_matches('/');
     if trimmed.is_empty() {
         return false;
     }
@@ -1137,7 +1143,15 @@ pub fn path_matches(file: &Path, query: &str) -> bool {
     if query.is_empty() {
         return false;
     }
-    file == query || file.starts_with(&format!("{query}/"))
+    (file.strip_prefix(query)).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn forward_slashes(path: &str) -> Cow<'_, str> {
+    if path.contains('\\') {
+        Cow::Owned(path.replace('\\', "/"))
+    } else {
+        Cow::Borrowed(path)
+    }
 }
 
 #[cfg(test)]

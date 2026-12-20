@@ -48,6 +48,7 @@ use std::path::Path;
 
 use tree_sitter::{Node, Parser};
 
+use crate::comment::Comments;
 use crate::parse_in_budget;
 
 use super::{
@@ -83,6 +84,10 @@ static NORMALIZATION: Normalization = Normalization {
 impl Language for Ruby {
     fn name(&self) -> &'static str {
         "Ruby"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Hashes
     }
 
     fn hash_rules(&self) -> u32 {
