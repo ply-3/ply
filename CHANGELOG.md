@@ -2,8 +2,10 @@
 
 This file lists the changes that people who run Ply notice. A release's tag is `v` and the version. Until version 1.0, a minor version can change commands, settings, and file formats.
 
-## Unreleased
+## 0.2.0 (2026-12-19)
 
+- **The repository is `ply-3/ply`**: if a workflow has `uses: innerply/ply@v0.1.1`, change it to `uses: ply-3/ply@v0.2.0`. GitHub Actions doesn't follow a renamed owner. Releases from this one on are signed under `ply-3/ply`. To verify an earlier archive, see "Install" in the README.
+- **`ply` shows an overview**: without a command, `ply` shows which docs you can search, which have working code links, and which lack one, and it suggests a search. It writes nothing and needs no setup. In 0.1.1, it printed the usage text and exited with code 2. `ply init` shows the same overview after it writes `ply.toml`, and `ply overview --json` lists every searchable doc.
 - **Code pages in `ply ui`**: the **Code** view has a page for each folder that holds code, and one for your SQL tables and Protocol Buffers messages. Ply writes them from the code and the comments above it, with no model and no setup. `ply build` leaves them out unless you pass `--code-pages`, because they hold names and comments from your code.
 - **`ply ui` and `ply build` without `ply.toml`**: they read the code roots that `ply init` would write, and the `README.md` at the repository root if Ply can read it as a doc. Before, a Go service with its code in `internal/` showed none of it. `ply check` works as before.
 - **More in the snapshot**: `snapshot.js`, which `ply build` writes, gains each doc's Markdown source and the bundle that `ply context` gives for each source file, with the file's path. If you publish that directory, check that the paths can be public.
@@ -18,6 +20,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 - **Two records for one anchor**: every command that reads `.ply/anchors.lock`, `ply ack` included, refuses a lock that holds more than one record for the same binding doc or anchor, and the error names the lines. In 0.1.1, Ply read the last of them. A hand edit, or a merge that kept both sides of a conflict in the lock, could put a record with the current hashes after the acknowledged one, and `ply check` then reported no drift. To fix the file, delete the lines that the error names, review the doc, and run `ply ack <doc>`. `ply ack` doesn't rewrite such a lock, because two records for an anchor don't say what was acknowledged before. When the lock at the base commit holds such records, `ply diff` prints a note and lists the change's record for that anchor as acknowledged, so the change that fixes the lock can pass. It lists a binding doc with two such records as edited, or as removed if the change removes it.
 - **Faster pull request reports**. When `ply diff` builds drift evidence for `--format json` or `--summary-out`, it shares a Git process for ordinary file reads and parses each base source path at most once across all anchors. In a generated Rust repository with 1,000 edits and 200 function moves (1,400 changed files in total), the JSON report used 9 Git processes, down from 1,423 in 0.1.1.
 - **PostgreSQL `EXCLUDE` constraints**: the elements of a constraint such as `EXCLUDE USING gist (room WITH =, during WITH &&)` aren't columns. In 0.1.1, Ply listed a column named `EXCLUDE`, and it hashed the element `during WITH` as part of the column `during`. This change raises the hash rules for SQL to `sql-2`. After you upgrade, `ply check` reports `W_UNCLASSIFIED_DRIFT` on an anchor to a column that a constraint names this way, which fails `--strict`, although the column didn't change. Review it, and then run `ply ack`. An anchor to a false column, such as `[[table:room_bookings.EXCLUDE]]`, is broken, so delete it. Other SQL anchors pass.
+
+The lock format and the hash rules are the same as in 0.1.1, so you don't need to run `ply ack` after you upgrade.
 
 ## 0.1.1 (2026-12-16)
 

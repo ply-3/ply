@@ -612,7 +612,7 @@
 {"bind":"spec/v0.4.x-generated-views","anchor":"test:the_schema_page_leaves_out_the_tables_of_tests","symbol":"ply_core::pages::tests::the_schema_page_leaves_out_the_tables_of_tests","sig":"8dde8f4ba2d38308","body":"1bb47aa0b4ff611f","rules":"rust-1","src":"684db48a7bd0ed61"}
 {"bind":"spec/v0.4.x-generated-views","anchor":"test:two_symbols_that_show_the_same_name_each_have_an_entry","symbol":"ply_core::pages::tests::two_symbols_that_show_the_same_name_each_have_an_entry","sig":"3a029a7af3399fac","body":"4680ad71ed10fbe8","rules":"rust-1","src":"33fd5d28ed25605a"}
 {"bind":"spec/v0.4.x-generated-views","anchor":"test:unpaired_marker_is_an_error","symbol":"ply_core::render::tests::unpaired_marker_is_an_error","sig":"faebf073af16cc59","body":"b59e1f16c6fd5212","rules":"rust-1","src":"9f8d624979e88cb1"}
-{"bind":"adr/004-apache-2-license","anchor":"file:Cargo.toml","content":"9133050d7a537eb1","rules":"file-1"}
+{"bind":"adr/004-apache-2-license","anchor":"file:Cargo.toml","content":"e9f591f01e596c74","rules":"file-1"}
 {"bind":"adr/004-apache-2-license","anchor":"file:LICENSE","content":"cfc7749b96f63bd3","rules":"file-1"}
 {"bind":"adr/004-apache-2-license","anchor":"file:LICENSING.md","content":"e88be9d5cfb4bd4c","rules":"file-1"}
 {"bind":"adr/004-apache-2-license","anchor":"file:NOTICE","content":"9a9399e21e4d9296","rules":"file-1"}
