@@ -26,7 +26,7 @@ Ply works on both problems with plain Markdown and a CLI. It adds no runtime lib
 - **Search** finds the sections that match a query, including requirements in docs that nobody has linked to code. Try `ply search "session token"`.
 - **Agent context**: `ply context --for <file>` returns the docs anchored to that file inside a token budget, with active invariants and contracts ranked first and proposals after the docs that are in force. It shows each doc's status and says how many docs have no link to code. It leaves out superseded, deprecated, and archived docs and scratch notes, and it lists any doc that didn't fit as omitted. No `[agent]` setting removes a binding doc that anchors the file.
 - **Generated views**: `ply render` writes symbol, schema, coverage, and drift inventories into your docs, and `ply render --check` fails when one is stale.
-- **Editor and browser**: `ply lsp` shows hover cards and drift diagnostics in an editor, `ply ui` serves a read-only graph, spec board, and drift heatmap, and `ply build` writes the same views as a static site.
+- **Editor and browser**: `ply lsp` shows hover cards and drift diagnostics in an editor, `ply ui` serves a read-only graph, spec board, drift heatmap, and a page for each folder of your code, and `ply build` writes the same views as a static site.
 
 Ply doesn't judge whether a doc is still true. It reports that the code a doc cites changed, shows the evidence, and records each acknowledgment in `.ply/anchors.lock`, where a reviewer sees it in the diff.
 
@@ -161,8 +161,8 @@ Drift is per symbol. Ply hashes each anchored symbol's own text and doesn't foll
 | `ply hover <symbol>` | Lists the docs bound to a symbol: the card that `ply lsp` shows on hover. |
 | `ply symbols [path...]` | Lists the anchor that names each symbol in the code roots, or under the paths: the anchor, `file:line`, and the kind. `--json` prints the list. |
 | `ply lsp` | Runs the editor server over standard input and output, with hover cards and drift diagnostics. |
-| `ply ui` | Serves the graph, spec board, and drift heatmap at `http://127.0.0.1:4173`. It's read-only and listens on loopback only. |
-| `ply build --out <dir>` | Writes the same views to a directory that opens from disk or publishes as a static site. The default directory is `ply-site`. |
+| `ply ui` | Serves the graph, spec board, drift heatmap, and code pages at `http://127.0.0.1:4173`. It's read-only and listens on loopback only. It needs no setup: the code pages come from your code and its comments. |
+| `ply build --out <dir>` | Writes the same views to a directory that opens from disk or publishes as a static site. The default directory is `ply-site`. The code pages are left out unless you pass `--code-pages`, because they hold names and comments from your code. |
 | `ply render` | Writes the result of each `ply-graph` query into its doc. `--check` writes nothing and fails if any result is stale. |
 | `ply manifest` | Prints `ply-manifest.json`, the contracts that this repository exports. |
 | `ply mcp` | Runs the read-only MCP server over standard input and output, for a coding agent's client. It offers the tools `ply_context`, `ply_search`, `ply_check`, and `ply_diff`. `--manifest` prints the tools as JSON and exits. |

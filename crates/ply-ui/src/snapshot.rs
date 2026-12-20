@@ -10,6 +10,7 @@ use std::path::{Component, Path};
 use anyhow::Result;
 use ply_ast::{Resolution, SymbolIndex, SymbolRecord};
 use ply_core::lock::{anchor_key, file_target, resolve_anchor, resolved_evidence, FileTarget};
+use ply_core::pages::generated_pages;
 use ply_core::render::{preview_doc, RegionState, ViewContext};
 use ply_core::rules::{HashRules, Standing};
 use ply_core::verify::{
@@ -22,6 +23,7 @@ use ply_core::{
 };
 use serde::Serialize;
 
+use crate::context::{context_view, ContextView};
 use crate::history::{
     find_acknowledged_file, find_acknowledged_symbol, head_commit, slice_lines, AckSearch,
 };
@@ -81,6 +83,12 @@ pub struct Snapshot {
     pub commit: Option<String>,
     pub counts: Counts,
     pub docs: Vec<DocView>,
+    /// The pages that Ply wrote from the code, or `None` in an export that
+    /// leaves them out. None of them is a doc.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub generated: Option<GeneratedView>,
+    /// What `ply context` gives an agent for each source file.
+    pub context: ContextView,
     pub graph: GraphView,
     pub board: BoardView,
     pub heatmap: HeatmapView,
@@ -129,6 +137,8 @@ pub struct DocView {
     pub regions_not_current: usize,
     /// The body rendered by [`render_markdown`], safe to insert into the page.
     pub html: String,
+    /// The file as it is, frontmatter included.
+    pub markdown: String,
 }
 
 /// A generated region, as the doc view shows it. The body in
@@ -159,6 +169,23 @@ pub struct DiagView {
     pub path: String,
     pub line: usize,
     pub anchor: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GeneratedView {
+    pub pages: Vec<GeneratedPageView>,
+    /// Folders with code and no page, because the repository has too many.
+    pub folders_left_out: usize,
+}
+
+#[derive(Debug, Clone, Serialize)]
+pub struct GeneratedPageView {
+    pub id: String,
+    pub title: String,
+    pub entries: usize,
+    pub described: usize,
+    /// The page rendered by [`render_markdown`], safe to insert into the page.
+    pub html: String,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -286,22 +313,32 @@ pub struct Inputs<'a> {
     pub cfg: &'a PlyConfig,
     pub kg: &'a KnowledgeGraph,
     pub syms: &'a SymbolIndex,
+    /// The code that the generated pages cover, from [`PlyConfig::page_roots`].
+    pub page_syms: &'a SymbolIndex,
     pub lock: &'a LockState,
     pub report: &'a Report,
     /// How many changes to each drifted file to search for its acknowledged version.
     pub search_depth: usize,
 }
 
-/// Reads the repository at `root` the way `ply check` does and builds its snapshot.
+/// Reads the repository at `root` the way `ply check` does and builds its
+/// snapshot. With no `ply.toml`, it reads the code roots that `ply init` would
+/// write, so that a repository shows its code before anyone configures Ply.
 ///
 /// # Errors
 ///
 /// Returns an error when the configuration, a doc, or the lock cannot be read,
 /// as `ply check` does.
 pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
-    let cfg = PlyConfig::load_or_default(root)?;
+    let cfg = PlyConfig::load_or_init(root)?;
     let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
     let syms = SymbolIndex::build_from_repo(root, &cfg.project.code)?;
+    let page_roots = cfg.page_roots();
+    let wider = if page_roots == cfg.project.code {
+        None
+    } else {
+        Some(SymbolIndex::build_from_repo(root, &page_roots)?)
+    };
     let lock = load_lock(root)?;
     let report = verify(root, &kg, &syms, &lock, &cfg);
     Ok(build_snapshot(&Inputs {
@@ -309,6 +346,7 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
         cfg: &cfg,
         kg: &kg,
         syms: &syms,
+        page_syms: wider.as_ref().unwrap_or(&syms),
         lock: &lock,
         report: &report,
         search_depth: DEFAULT_SEARCH_DEPTH,
@@ -337,6 +375,7 @@ pub fn build_snapshot(inputs: &Inputs<'_>) -> Snapshot {
     }
 
     let docs = doc_views(inputs, &anchor_states, &doc_states);
+    let context = context_view(inputs, &docs);
     let graph = graph_view(inputs, &anchor_states, &doc_states);
     let board = board_view(&docs);
     let heatmap = heatmap_view(inputs, &anchor_states);
@@ -362,10 +401,44 @@ pub fn build_snapshot(inputs: &Inputs<'_>) -> Snapshot {
             regions_not_current: docs.iter().map(|d| d.regions_not_current).sum(),
         },
         docs,
+        generated: Some(generated_view(inputs)),
+        context,
         graph,
         board,
         heatmap,
         repo_diagnostics,
+    }
+}
+
+fn generated_view(inputs: &Inputs<'_>) -> GeneratedView {
+    let cx = ViewContext::new(
+        inputs.root,
+        inputs.cfg,
+        inputs.kg,
+        inputs.page_syms,
+        inputs.lock,
+    );
+    let generated = generated_pages(&cx);
+    let render = RenderContext {
+        doc_path: "",
+        anchor_states: &HashMap::new(),
+        doc_ids_by_path: &HashMap::new(),
+        doc_ids: &HashSet::new(),
+        regions: &[],
+        preset: None,
+        authority: Authority::Advisory,
+    };
+    GeneratedView {
+        pages: (generated.pages.into_iter())
+            .map(|page| GeneratedPageView {
+                html: render_markdown(&page.markdown, &render),
+                id: page.id,
+                title: page.title,
+                entries: page.entries,
+                described: page.described,
+            })
+            .collect(),
+        folders_left_out: generated.folders_left_out,
     }
 }
 
@@ -460,6 +533,8 @@ fn doc_views(
                 view_errors,
                 regions_not_current,
                 html,
+                markdown: std::fs::read_to_string(inputs.root.join(&doc.path))
+                    .unwrap_or_else(|_| doc.body.clone()),
             }
         })
         .collect()

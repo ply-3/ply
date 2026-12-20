@@ -35,13 +35,13 @@ mod search_cmd;
 use base_files::{BaseReader, BaseSources};
 
 use ply_core::{
-    build_lock, build_pr_report, build_scoped_lock, diff_locks, extract_doc_section, load_lock,
-    other_source_folders, parse_document_str, parse_document_str_with, parse_document_with,
-    parse_lock_skipping_duplicates, render_job_summary_markdown, render_pr_markdown_with,
-    retired_docs, root_source_files, unified_diff, unified_diff_paths, verify, write_lock_atomic,
-    AnchorKind, ChangedFiles, CompiledContext, Diagnostic, DriftEvidence, DriftStatus,
-    DuplicateRecord, Evidence, FailOn, KnowledgeGraph, Links, Lock, LockDiff, LockState, PlyConfig,
-    PrReport, RenderOptions, RuleEdit, Severity, LINKS_PATH, LOCK_PATH,
+    build_lock, build_pr_report, build_scoped_lock, diff_locks, extract_doc_section,
+    init_code_roots, load_lock, other_source_folders, parse_document_str, parse_document_str_with,
+    parse_document_with, parse_lock_skipping_duplicates, render_job_summary_markdown,
+    render_pr_markdown_with, retired_docs, unified_diff, unified_diff_paths, verify,
+    write_lock_atomic, AnchorKind, ChangedFiles, CompiledContext, Diagnostic, DriftEvidence,
+    DriftStatus, DuplicateRecord, Evidence, FailOn, KnowledgeGraph, Links, Lock, LockDiff,
+    LockState, PlyConfig, PrReport, RenderOptions, RuleEdit, Severity, LINKS_PATH, LOCK_PATH,
 };
 
 /// Distinct exit code returned by `ply diff --fail-on <mode>` when the report
@@ -186,6 +186,9 @@ enum Commands {
         /// Output directory. It must be new, empty, or written by an earlier `ply build`.
         #[arg(long, default_value = "ply-site")]
         out: PathBuf,
+        /// Include the pages that Ply writes from the code. They hold its names, tables, and comments.
+        #[arg(long)]
+        code_pages: bool,
     },
     /// Write the result of each `ply-graph` query into its doc.
     Render {
@@ -316,7 +319,7 @@ fn run() -> Result<ExitCode> {
             Ok(ExitCode::SUCCESS)
         }
         Commands::Ui { port } => cmd_ui(&root, port),
-        Commands::Build { out } => cmd_build(&root, &out),
+        Commands::Build { out, code_pages } => cmd_build(&root, &out, code_pages),
         Commands::Render { check } => render_cmd::cmd_render(&root, check),
         Commands::Symbols { paths, json } => cmd_symbols(&root, &paths, json),
         Commands::Mcp { manifest } => mcp_cmd::cmd_mcp(&root, manifest),
@@ -376,67 +379,6 @@ fn other_source_folders_line(folders: &[(String, usize)]) -> Option<String> {
         "not indexed: {}. These folders hold source files outside the code roots, so anchors into them don't resolve; to index one, add it to `code` in ply.toml",
         named.join(", ")
     ))
-}
-
-/// Manifests that mark the repository root as a project in a language that
-/// this build indexes.
-const ROOT_MANIFESTS: &[&str] = &[
-    "Cargo.toml",
-    "go.mod",
-    "package.json",
-    "pyproject.toml",
-    "Gemfile",
-];
-
-/// The code roots that `ply init` writes, and why.
-///
-/// It writes the default roots that hold a source file that Ply indexes. A
-/// default folder that holds none, such as a `packages/` folder of packaging
-/// files, would index nothing without a note, so it doesn't count. When no
-/// default root holds code and the repository root holds a manifest from
-/// [`ROOT_MANIFESTS`] or a source file that a language adapter reads, as a Go
-/// module with its packages at the top does, the root itself is the code
-/// root. Otherwise it writes the defaults, and `ply check` notes each one that
-/// doesn't exist.
-fn init_code_roots(root: &Path, defaults: &[String]) -> Result<(Vec<String>, String)> {
-    let mut with_code: Vec<String> = Vec::new();
-    for default in defaults {
-        if root.join(default).is_dir()
-            && SymbolIndex::build_from_repo(root, std::slice::from_ref(default))?.total_files() > 0
-        {
-            with_code.push(default.clone());
-        }
-    }
-    if !with_code.is_empty() {
-        return Ok((
-            with_code,
-            "the default code roots that hold source files".to_string(),
-        ));
-    }
-    let defaults_named = defaults.join(", ");
-    if let Some(marker) = root_project_marker(root)? {
-        return Ok((
-            vec![".".to_string()],
-            format!(
-                "{marker} is at the repository root, and none of the default code roots ({defaults_named}) holds source files"
-            ),
-        ));
-    }
-    Ok((
-        defaults.to_vec(),
-        "none of them holds source files; set `code` in ply.toml to the folders that hold your source files"
-            .to_string(),
-    ))
-}
-
-/// The first manifest from [`ROOT_MANIFESTS`] at the repository root, or else
-/// the first file there, by name, that a language adapter reads. Dotfiles,
-/// such as `.eslintrc.js`, configure tools and don't count.
-fn root_project_marker(root: &Path) -> Result<Option<String>> {
-    if let Some(manifest) = ROOT_MANIFESTS.iter().find(|m| root.join(m).is_file()) {
-        return Ok(Some((*manifest).to_string()));
-    }
-    Ok(root_source_files(root)?.into_iter().next())
 }
 
 fn cmd_check(root: &Path, strict: bool, json_out: bool) -> Result<ExitCode> {
@@ -2052,8 +1994,8 @@ fn cmd_ui(root: &Path, port: u16) -> Result<ExitCode> {
     Ok(ExitCode::SUCCESS)
 }
 
-fn cmd_build(root: &Path, out: &Path) -> Result<ExitCode> {
-    let summary = ply_ui::build_site(root, out)?;
+fn cmd_build(root: &Path, out: &Path, code_pages: bool) -> Result<ExitCode> {
+    let summary = ply_ui::build_site(root, out, code_pages)?;
     println!(
         "ply build: wrote {} docs to {} ({}). Open index.html in a browser, or publish the directory.",
         summary.docs,

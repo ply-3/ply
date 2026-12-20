@@ -22,6 +22,7 @@ use std::path::Path;
 use tree_sitter::Node;
 
 use super::{named, Collector, Emitter, Item, Language, Manifests, Normalization, Structure};
+use crate::comment::Comments;
 use crate::SymbolRecord;
 
 pub struct Proto;
@@ -50,6 +51,10 @@ static NORMALIZATION: Normalization = Normalization {
 impl Language for Proto {
     fn name(&self) -> &'static str {
         "Proto"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Slashes
     }
 
     fn hash_rules(&self) -> u32 {
