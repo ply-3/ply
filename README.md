@@ -40,7 +40,27 @@ On Linux or macOS, install the latest [release](https://github.com/ply-3/ply/rel
 curl -fsSL https://raw.githubusercontent.com/ply-3/ply/main/scripts/install.sh | sh
 ```
 
-[The script](./scripts/install.sh) checks the archive's SHA-256 checksum and writes `ply` to `~/.local/bin`. To pick a version or a folder, set `PLY_VERSION` or `PLY_INSTALL_DIR` for `sh`. To check who built an archive that you downloaded yourself, run `gh attestation verify ply-<target>.tar.gz --repo ply-3/ply`.
+[The script](./scripts/install.sh) checks the archive's SHA-256 checksum and writes `ply` to `~/.local/bin`. To pick a version or a folder, set `PLY_VERSION` or `PLY_INSTALL_DIR` for `sh`.
+
+<details>
+<summary>Verify who built a downloaded archive</summary>
+
+For releases built under `ply-3/ply`, run `gh attestation verify ply-<target>.tar.gz --repo ply-3/ply`.
+
+The first two releases predate the organization rename. Download the attestation from the current repository and verify the original signing identity and commit. For example, run these commands in the directory containing the v0.1.1 archive for your platform.
+
+```bash
+archive=ply-aarch64-apple-darwin.tar.gz
+gh attestation download "$archive" --repo ply-3/ply
+gh attestation verify "$archive" --repo innerply/ply \
+  --bundle "sha256:$(shasum -a 256 "$archive" | cut -d ' ' -f 1).jsonl" \
+  --source-ref refs/tags/v0.1.1 \
+  --source-digest fb13c1b9a926828c384af0677f45513095eba781
+```
+
+For v0.1.0, use `refs/tags/v0.1.0` and `04d799c7023fa87f44eeaf8ebc1a7648a1bf5ac3`. The old name above identifies the signer. Use `ply-3/ply` for downloads and GitHub Actions.
+
+</details>
 
 To build the newest code on `main` instead, use Rust 1.90 or later. CI builds Ply with that version on every pull request:
 
