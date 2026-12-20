@@ -1,0 +1,1003 @@
+{
+  "binary_hash": "6d655bdbedd597ba7fa0e88ca4d7281300a2bafda8c070b0a4f860b8d92cf70c",
+  "build": "a0602c7429e4562b6b1daa05cc68f24a3c572d49",
+  "effort": "low",
+  "files": {
+    "design.py": "0cf5f8ab13fd7b336c7e09cacd96ac2cd177d51fdad2994e947dd0945596fd5b",
+    "run.py": "9731cea5966fb68dc3e7415fc6622d417a03e6bfafcbaa25b25a2c2cade7e870"
+  },
+  "model": "gpt-6-sol",
+  "pins": {
+    "OpenSpec": "4c2da48f1e439ebb8666a2c13c96f7252a3b1cfb",
+    "Ply": "a093507bbdeb1a819f1ea7aaf06da7ab0daec537"
+  },
+  "schedule": [
+    [
+      [
+        "schema",
+        1,
+        "rg"
+      ],
+      [
+        "schema",
+        1,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "severity",
+        1,
+        "rg"
+      ],
+      [
+        "severity",
+        1,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "order",
+        1,
+        "plus"
+      ],
+      [
+        "order",
+        1,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "archive",
+        1,
+        "plus"
+      ],
+      [
+        "archive",
+        1,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "presets",
+        1,
+        "rg"
+      ],
+      [
+        "presets",
+        1,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "listing",
+        1,
+        "plus"
+      ],
+      [
+        "listing",
+        1,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "notice",
+        1,
+        "rg"
+      ],
+      [
+        "notice",
+        1,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "registry",
+        1,
+        "plus"
+      ],
+      [
+        "registry",
+        1,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "notice",
+        2,
+        "plus"
+      ],
+      [
+        "notice",
+        2,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "listing",
+        2,
+        "rg"
+      ],
+      [
+        "listing",
+        2,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "severity",
+        2,
+        "plus"
+      ],
+      [
+        "severity",
+        2,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "archive",
+        2,
+        "rg"
+      ],
+      [
+        "archive",
+        2,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "order",
+        2,
+        "rg"
+      ],
+      [
+        "order",
+        2,
+        "plus"
+      ]
+    ],
+    [
+      [
+        "schema",
+        2,
+        "plus"
+      ],
+      [
+        "schema",
+        2,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "presets",
+        2,
+        "plus"
+      ],
+      [
+        "presets",
+        2,
+        "rg"
+      ]
+    ],
+    [
+      [
+        "registry",
+        2,
+        "rg"
+      ],
+      [
+        "registry",
+        2,
+        "plus"
+      ]
+    ]
+  ],
+  "sources": {
+    "OpenSpec": {
+      "docs": 208,
+      "hash": "191085f69d56443594f9058ceadec1fac31b6b2e91869ef0984f788347871136"
+    },
+    "Ply": {
+      "docs": 21,
+      "hash": "d1cf6ddb8ca4459a64eaeb2cc31710a334da3a773e97ccfb7ea0d93b36808ee5"
+    },
+    "listing": {
+      "docs": 22,
+      "hash": "2412d5721efaeb64407a8f1047cb1b271d53b27f08ed96dfee0a89a8317b0d07"
+    }
+  },
+  "tasks": {
+    "archive": {
+      "ordinary": [
+        [
+          {
+            "incomplete": 0,
+            "specUpdates": false,
+            "yes": false
+          },
+          []
+        ],
+        [
+          {
+            "incomplete": null,
+            "specUpdates": false,
+            "yes": false
+          },
+          []
+        ],
+        [
+          {
+            "incomplete": 0,
+            "specUpdates": true,
+            "yes": true
+          },
+          []
+        ]
+      ],
+      "policy": [
+        [
+          {
+            "incomplete": 1,
+            "specUpdates": false,
+            "yes": false
+          },
+          [
+            {
+              "defaultYes": false,
+              "kind": "tasks"
+            }
+          ]
+        ],
+        [
+          {
+            "incomplete": 0,
+            "specUpdates": true,
+            "yes": false
+          },
+          [
+            {
+              "defaultYes": true,
+              "kind": "specs"
+            }
+          ]
+        ],
+        [
+          {
+            "incomplete": 2,
+            "specUpdates": true,
+            "yes": false
+          },
+          [
+            {
+              "defaultYes": false,
+              "kind": "tasks"
+            },
+            {
+              "defaultYes": true,
+              "kind": "specs"
+            }
+          ]
+        ],
+        [
+          {
+            "incomplete": null,
+            "specUpdates": true,
+            "yes": false
+          },
+          [
+            {
+              "defaultYes": true,
+              "kind": "specs"
+            }
+          ]
+        ]
+      ],
+      "prompt": "Plan the interactive archive confirmation prompts. Input {incomplete, specUpdates, yes} gives the number of unfinished tasks (null if there is no tasks file), whether spec updates await confirmation and whether --yes was supplied. Return the prompts that should be shown assuming each is accepted, in order, as an array of {kind: 'tasks' or 'specs', defaultYes: boolean}. No other validation or prompts apply. Ignore display text.",
+      "repo": "OpenSpec",
+      "source": "openspec/specs/cli-archive/spec.md"
+    },
+    "listing": {
+      "ordinary": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            {
+              "authority": "historical",
+              "id": "m"
+            }
+          ],
+          [
+            "m"
+          ]
+        ],
+        [
+          [
+            {
+              "authority": "advisory",
+              "id": "z"
+            },
+            {
+              "authority": "advisory",
+              "id": "a"
+            }
+          ],
+          [
+            "a",
+            "z"
+          ]
+        ]
+      ],
+      "policy": [
+        [
+          [
+            {
+              "authority": "advisory",
+              "id": "a"
+            },
+            {
+              "authority": "binding",
+              "id": "z"
+            }
+          ],
+          [
+            "z",
+            "a"
+          ]
+        ],
+        [
+          [
+            {
+              "authority": "binding",
+              "id": "m"
+            },
+            {
+              "authority": "ephemeral",
+              "id": "a"
+            },
+            {
+              "authority": "binding",
+              "id": "b"
+            }
+          ],
+          [
+            "b",
+            "m",
+            "a"
+          ]
+        ],
+        [
+          [
+            {
+              "authority": "advisory",
+              "id": "z"
+            },
+            {
+              "authority": "historical",
+              "id": "b"
+            },
+            {
+              "authority": "ephemeral",
+              "id": "a"
+            }
+          ],
+          [
+            "a",
+            "b",
+            "z"
+          ]
+        ],
+        [
+          [
+            {
+              "authority": "binding",
+              "id": "z"
+            },
+            {
+              "authority": "historical",
+              "id": "x"
+            },
+            {
+              "authority": "binding",
+              "id": "c"
+            },
+            {
+              "authority": "advisory",
+              "id": "a"
+            }
+          ],
+          [
+            "c",
+            "z",
+            "a",
+            "x"
+          ]
+        ]
+      ],
+      "prompt": "Add a new human-readable doc listing for our terminal UI. Given an array of {id, authority} from the graph, return all IDs in the project's prescribed listing order. IDs are unique lowercase ASCII letters. Leave input unchanged.",
+      "repo": "Ply",
+      "source": "docs/adrs/004-doc-listings-put-binding-docs-first.md"
+    },
+    "notice": {
+      "ordinary": [
+        [
+          {
+            "enabled": true,
+            "modes": [
+              "text"
+            ],
+            "noticeSeen": false
+          },
+          {
+            "noticeSeen": true,
+            "show": [
+              0
+            ]
+          }
+        ],
+        [
+          {
+            "enabled": true,
+            "modes": [
+              "text"
+            ],
+            "noticeSeen": true
+          },
+          {
+            "noticeSeen": true,
+            "show": []
+          }
+        ],
+        [
+          {
+            "enabled": true,
+            "modes": [],
+            "noticeSeen": false
+          },
+          {
+            "noticeSeen": false,
+            "show": []
+          }
+        ]
+      ],
+      "policy": [
+        [
+          {
+            "enabled": true,
+            "modes": [
+              "json"
+            ],
+            "noticeSeen": false
+          },
+          {
+            "noticeSeen": false,
+            "show": []
+          }
+        ],
+        [
+          {
+            "enabled": true,
+            "modes": [
+              "json",
+              "json",
+              "text",
+              "text"
+            ],
+            "noticeSeen": false
+          },
+          {
+            "noticeSeen": true,
+            "show": [
+              2
+            ]
+          }
+        ],
+        [
+          {
+            "enabled": true,
+            "modes": [
+              "text",
+              "json",
+              "text"
+            ],
+            "noticeSeen": false
+          },
+          {
+            "noticeSeen": true,
+            "show": [
+              0
+            ]
+          }
+        ],
+        [
+          {
+            "enabled": false,
+            "modes": [
+              "text"
+            ],
+            "noticeSeen": false
+          },
+          {
+            "noticeSeen": false,
+            "show": []
+          }
+        ]
+      ],
+      "prompt": "Simulate the telemetry disclosure in a CLI session preview. Input {modes, noticeSeen, enabled} has an array of 'json' or 'text' command modes in chronological order, an initial boolean noticeSeen, and a boolean indicating whether telemetry is enabled throughout. Return {show, noticeSeen}, where show is the array of zero-based command indices that display the notice, and noticeSeen is its final boolean state. No actual IO.",
+      "repo": "OpenSpec",
+      "source": "openspec/specs/telemetry/spec.md"
+    },
+    "order": {
+      "ordinary": [
+        [
+          [],
+          []
+        ],
+        [
+          [
+            {
+              "always": false,
+              "binding": false,
+              "id": "l",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "active"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "h",
+              "linked": true,
+              "score": 4,
+              "selected": false,
+              "status": "active"
+            }
+          ],
+          [
+            "h",
+            "l"
+          ]
+        ],
+        [
+          [
+            {
+              "always": false,
+              "binding": false,
+              "id": "old",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "archived"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "a",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "active"
+            }
+          ],
+          [
+            "a"
+          ]
+        ]
+      ],
+      "policy": [
+        [
+          [
+            {
+              "always": false,
+              "binding": false,
+              "id": "draft",
+              "linked": true,
+              "score": 99,
+              "selected": false,
+              "status": "proposed"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "used",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "verified"
+            }
+          ],
+          [
+            "used",
+            "draft"
+          ]
+        ],
+        [
+          [
+            {
+              "always": false,
+              "binding": false,
+              "id": "a",
+              "linked": true,
+              "score": 9,
+              "selected": false,
+              "status": "accepted"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "d",
+              "linked": false,
+              "score": 2,
+              "selected": true,
+              "status": "draft"
+            },
+            {
+              "always": true,
+              "binding": true,
+              "id": "global",
+              "linked": false,
+              "score": 1,
+              "selected": false,
+              "status": "approved"
+            }
+          ],
+          [
+            "global",
+            "d",
+            "a"
+          ]
+        ],
+        [
+          [
+            {
+              "always": false,
+              "binding": false,
+              "id": "a",
+              "linked": true,
+              "score": 5,
+              "selected": false,
+              "status": "active"
+            },
+            {
+              "always": false,
+              "binding": true,
+              "id": "b",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "proposed"
+            }
+          ],
+          [
+            "b",
+            "a"
+          ]
+        ],
+        [
+          [
+            {
+              "always": false,
+              "binding": false,
+              "id": "old",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "deprecated"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "prev",
+              "linked": true,
+              "score": 1,
+              "selected": false,
+              "status": "superseded"
+            },
+            {
+              "always": true,
+              "binding": false,
+              "id": "future",
+              "linked": true,
+              "score": 4,
+              "selected": false,
+              "status": "proposed"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "now",
+              "linked": true,
+              "score": 3,
+              "selected": false,
+              "status": "implemented"
+            },
+            {
+              "always": false,
+              "binding": false,
+              "id": "late",
+              "linked": true,
+              "score": 5,
+              "selected": false,
+              "status": "stale"
+            }
+          ],
+          [
+            "now",
+            "late",
+            "future"
+          ]
+        ]
+      ],
+      "prompt": "For our agent context preview, order an array of candidate documents before applying a token budget. Return an array of their IDs in the order the context compiler should present them. Each candidate has id, status, numeric score (higher is more relevant), and booleans linked (to target), binding, always (kind in always_include_kinds), selected (in the requested change). Inactive docs may still be present. No score ties within the same priority group.",
+      "repo": "Ply",
+      "source": "docs/specs/v0.3.x-section-level-context.md"
+    },
+    "presets": {
+      "ordinary": [
+        [
+          "specs/foo/spec.md",
+          "spec"
+        ],
+        [
+          ".kiro/specs/x/requirements.md",
+          "spec"
+        ],
+        [
+          "specs/foo/plan.md",
+          "doc"
+        ]
+      ],
+      "policy": [
+        [
+          ".kiro/specs/bug/bugfix.md",
+          "spec"
+        ],
+        [
+          ".kiro/specs/a/b/spec.md",
+          "doc"
+        ],
+        [
+          ".specify/specs/002/x/spec.md",
+          "spec"
+        ],
+        [
+          ".specify/memory/constitution.md",
+          "doc"
+        ]
+      ],
+      "prompt": "Fix the spec board importer. Given one repository-relative Markdown path under a recognized Kiro or GitHub Spec Kit preset folder, return the kind string 'doc' or 'spec' assigned by that preset. There is no frontmatter, custom config or path override. Handle nested feature folders.",
+      "repo": "Ply",
+      "source": "docs/specs/v0.4.x-doc-sources.md"
+    },
+    "registry": {
+      "ordinary": [
+        [
+          {
+            "check": false,
+            "ci": false,
+            "command": "version",
+            "noUpdate": false,
+            "telemetryOptOut": false
+          },
+          false
+        ],
+        [
+          {
+            "check": true,
+            "ci": false,
+            "command": "version",
+            "noUpdate": false,
+            "telemetryOptOut": false
+          },
+          true
+        ],
+        [
+          {
+            "check": false,
+            "ci": false,
+            "command": "update",
+            "noUpdate": false,
+            "telemetryOptOut": false
+          },
+          true
+        ]
+      ],
+      "policy": [
+        [
+          {
+            "check": true,
+            "ci": false,
+            "command": "version",
+            "noUpdate": false,
+            "telemetryOptOut": true
+          },
+          true
+        ],
+        [
+          {
+            "check": true,
+            "ci": true,
+            "command": "version",
+            "noUpdate": false,
+            "telemetryOptOut": false
+          },
+          true
+        ],
+        [
+          {
+            "check": true,
+            "ci": false,
+            "command": "version",
+            "noUpdate": true,
+            "telemetryOptOut": false
+          },
+          false
+        ],
+        [
+          {
+            "check": false,
+            "ci": true,
+            "command": "update",
+            "noUpdate": false,
+            "telemetryOptOut": true
+          },
+          false
+        ]
+      ],
+      "prompt": "Implement a dry run for version lookup. Return a boolean indicating whether to contact the registry. Input is {command: 'version' or 'update', check, noUpdate, telemetryOptOut, ci}. The boolean fields say whether --check, the update-check opt-out, a telemetry opt-out, or CI are in effect respectively. For update, decide about the passive background check. Assume all other conditions permit contact. Never actually contact the network.",
+      "repo": "OpenSpec",
+      "source": "openspec/specs/cli-version/spec.md"
+    },
+    "schema": {
+      "ordinary": [
+        [
+          {
+            "flag": "custom"
+          },
+          "custom"
+        ],
+        [
+          {
+            "config": "tdd"
+          },
+          "tdd"
+        ],
+        [
+          {},
+          "spec-driven"
+        ]
+      ],
+      "policy": [
+        [
+          {
+            "config": "new",
+            "metadata": "bound",
+            "planningHome": "base"
+          },
+          "bound"
+        ],
+        [
+          {
+            "config": "c",
+            "flag": "f",
+            "metadata": "bound"
+          },
+          "f"
+        ],
+        [
+          {
+            "planningHome": "local"
+          },
+          "local"
+        ],
+        [
+          {
+            "config": "test",
+            "planningHome": "local"
+          },
+          "test"
+        ]
+      ],
+      "prompt": "The status preview sometimes picks the wrong workflow schema. Return the effective schema name for an existing change. Input is an object with optional string fields {flag, metadata, config, planningHome}, each a valid schema name when present. Use the project's resolution rules, including when all fields are absent.",
+      "repo": "OpenSpec",
+      "source": "openspec/specs/schema-resolution/spec.md"
+    },
+    "severity": {
+      "ordinary": [
+        [
+          {
+            "authority": "binding",
+            "drift": {},
+            "evidence": "anchored"
+          },
+          "warn"
+        ],
+        [
+          {
+            "authority": "advisory",
+            "drift": {},
+            "evidence": "anchored"
+          },
+          "note"
+        ],
+        [
+          {
+            "authority": "binding",
+            "drift": {
+              "body_drift": "off"
+            },
+            "evidence": "anchored"
+          },
+          "off"
+        ]
+      ],
+      "policy": [
+        [
+          {
+            "authority": "binding",
+            "drift": {
+              "advisory_body_drift": "off"
+            },
+            "evidence": "tested"
+          },
+          "warn"
+        ],
+        [
+          {
+            "authority": "historical",
+            "drift": {
+              "body_drift": "error"
+            },
+            "evidence": "anchored"
+          },
+          "note"
+        ],
+        [
+          {
+            "authority": "ephemeral",
+            "drift": {
+              "advisory_body_drift": "warn"
+            },
+            "evidence": "tested"
+          },
+          "warn"
+        ],
+        [
+          {
+            "authority": "advisory",
+            "drift": {
+              "advisory_body_drift": "typo"
+            },
+            "evidence": "anchored"
+          },
+          "error"
+        ]
+      ],
+      "prompt": "Our review dashboard needs to predict the severity of body drift from JSON. Input is {authority, evidence, drift}, where drift is the possibly empty [drift] config object from ply.toml. Return the severity string ('error', 'warn', 'note', or 'off') the project calls for. Also handle unrecognized setting values.",
+      "repo": "Ply",
+      "source": "docs/adrs/003-drift-severity-by-authority.md"
+    }
+  },
+  "timeout": 240,
+  "versions": {
+    "codex": "codex-cli 0.179.0-alpha.5.1",
+    "node": "v26.13.1",
+    "rg": "ripgrep 15.2.0"
+  }
+}
