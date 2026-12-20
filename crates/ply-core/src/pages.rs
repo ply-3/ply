@@ -13,7 +13,7 @@ use std::path::Path;
 
 use ply_ast::{comment, SymbolRecord};
 
-use crate::render::{parse_query, run_query, ViewContext};
+use crate::render::{schema_member_kind, schema_table, ViewContext};
 use crate::report::{md_code, md_table_code, md_text};
 
 /// How many folders get a page. The rest are counted in
@@ -22,11 +22,18 @@ pub const MAX_FOLDERS: usize = 300;
 /// How many entries one page lists. The page says how many it leaves out.
 pub const MAX_ENTRIES: usize = 400;
 
-/// Symbols that belong to another entry, or that the schema page lists.
-const PARTS: &[&str] = &["column", "constraint", "field", "index", "rpc"];
+/// Symbols that belong to another entry.
+const PARTS: &[&str] = &[
+    "column",
+    "constraint",
+    "enum_value",
+    "field",
+    "index",
+    "oneof",
+    "rpc",
+];
 /// Symbols that say little by name alone, so only a described one is listed.
 const VALUES: &[&str] = &["const", "let", "static", "var"];
-const SCHEMA_EXTENSIONS: &[&str] = &["proto", "sql"];
 const TEST_FOLDERS: &[&str] = &[
     "__mocks__",
     "__tests__",
@@ -61,7 +68,11 @@ pub struct GeneratedPages {
 pub fn generated_pages(cx: &ViewContext<'_>) -> GeneratedPages {
     let mut folders: BTreeMap<String, BTreeMap<String, Vec<&SymbolRecord>>> = BTreeMap::new();
     for symbol in cx.syms.symbols() {
-        if is_test(symbol) || is_schema(&symbol.file) || PARTS.contains(&symbol.kind.as_str()) {
+        // The schema page lists the tables, messages, and services.
+        if is_test(symbol)
+            || schema_member_kind(symbol).is_some()
+            || PARTS.contains(&symbol.kind.as_str())
+        {
             continue;
         }
         let path = symbol.file.to_string_lossy().replace('\\', "/");
@@ -102,7 +113,8 @@ fn folder_page(
             .and_then(|s| fs::read_to_string(root.join(&s.file)).ok())
             .unwrap_or_default();
         let lines: Vec<&str> = text.lines().collect();
-        let mut seen: HashSet<(String, &str)> = HashSet::new();
+        // Two modules of one file can hold symbols that show the same name.
+        let mut seen: HashSet<(&str, &str)> = HashSet::new();
         let mut rows: Vec<String> = Vec::new();
         for symbol in symbols {
             let name = name_in_file(symbol, names);
@@ -111,7 +123,7 @@ fn folder_page(
                 values += 1;
                 continue;
             }
-            if !seen.insert((name.clone(), &symbol.kind)) {
+            if !seen.insert((&symbol.fqn, &symbol.kind)) {
                 continue;
             }
             if entries >= MAX_ENTRIES {
@@ -167,7 +179,7 @@ fn folder_page(
 
 /// The SQL tables and the Proto messages and services, when there are any.
 fn schema_page(cx: &ViewContext<'_>) -> Option<GeneratedPage> {
-    let table = run_query(&parse_query("schema()").ok()?, cx).ok()?;
+    let table = schema_table(cx.syms.symbols().iter().filter(|s| !is_test(s)))?;
     Some(GeneratedPage {
         id: "schema".to_string(),
         title: "Tables and messages".to_string(),
@@ -218,10 +230,6 @@ fn counted(n: usize, one: &str, many: &str) -> String {
     format!("{n} {}", if n == 1 { one } else { many })
 }
 
-fn is_schema(file: &Path) -> bool {
-    (file.extension().and_then(|e| e.to_str())).is_some_and(|e| SCHEMA_EXTENSIONS.contains(&e))
-}
-
 /// Whether the symbol is a test or supports one. The index marks the tests.
 /// Their helpers are known by where they are.
 fn is_test(symbol: &SymbolRecord) -> bool {
@@ -235,8 +243,12 @@ fn is_test(symbol: &SymbolRecord) -> bool {
     let in_folder = (symbol.file.parent().into_iter())
         .flat_map(Path::components)
         .any(|c| TEST_FOLDERS.contains(&c.as_os_str().to_string_lossy().as_ref()));
+    // `mod test` and `mod tests`. In another language, such a name can be a
+    // part of the product, as the schema of the SQL table `test.jobs` is.
+    let in_module = symbol.file.extension().is_some_and(|e| e == "rs")
+        && (symbol.segments[..parent].iter()).any(|s| s == "test" || s == "tests");
     in_folder
-        || symbol.segments[..parent].iter().any(|s| s == "tests")
+        || in_module
         || name.contains(".test.")
         || name.contains(".spec.")
         || stem == "conftest"
@@ -349,6 +361,10 @@ mod tests {
             "a/rust.rs",
             "#[cfg(test)]\nmod tests {\n    fn helper() {}\n}\n",
         ));
+        files.push((
+            "a/other.rs",
+            "#[cfg(test)]\nmod test {\n    fn helper() {}\n}\n",
+        ));
         // These only look like tests.
         files.push(("a/contest.py", "def vote():\n    return 1\n"));
         files.push(("a/latest.py", "def newest():\n    return 1\n"));
@@ -361,6 +377,87 @@ mod tests {
             "{}",
             pages[0].markdown
         );
+    }
+
+    /// A table that only a test creates isn't part of the product's schema.
+    #[test]
+    fn the_schema_page_leaves_out_the_tables_of_tests() {
+        let repo = Repo::new(
+            "schema-tests",
+            &[
+                ("go.mod", "module a\n"),
+                ("db/a.sql", "CREATE TABLE test.job (id text);\n"),
+                ("db/testdata/b.sql", "CREATE TABLE fake (id text);\n"),
+                (
+                    "api/tests/c.proto",
+                    "syntax = \"proto3\";\nmessage Fake { string id = 1; }\n",
+                ),
+            ],
+        );
+        let pages = repo.pages().pages;
+        assert_eq!(pages.len(), 1, "{pages:?}");
+        assert_eq!((pages[0].id.as_str(), pages[0].entries), ("schema", 1));
+        assert!(pages[0].markdown.contains("job"), "{}", pages[0].markdown);
+
+        let only_tests = Repo::new(
+            "schema-only-tests",
+            &[
+                ("go.mod", "module a\n"),
+                ("testdata/b.sql", "CREATE TABLE fake (id text);\n"),
+            ],
+        );
+        assert_eq!(only_tests.pages().pages, []);
+    }
+
+    /// The schema page lists tables, messages, and services. Whatever else a
+    /// schema file declares needs an entry too, or a reader can't know that
+    /// it's missing.
+    #[test]
+    fn each_symbol_of_a_schema_file_is_on_one_page() {
+        let repo = Repo::new(
+            "schema-rest",
+            &[
+                ("go.mod", "module a\n"),
+                (
+                    "db/a.sql",
+                    "CREATE TABLE job (id text);\n\n-- Adds a fee.\nCREATE FUNCTION add_fee() RETURNS int AS $$ SELECT 1 $$ LANGUAGE sql;\n\nCREATE VIEW open_job AS SELECT id FROM job;\n",
+                ),
+                (
+                    "api/a.proto",
+                    "syntax = \"proto3\";\n\nmessage Card {\n  oneof kind { string id = 1; }\n}\n\n// The color of a card.\nenum Color { RED = 0; }\n",
+                ),
+            ],
+        );
+        let pages = repo.pages().pages;
+        let entries: Vec<(&str, usize)> =
+            (pages.iter()).map(|p| (p.id.as_str(), p.entries)).collect();
+        assert_eq!(entries, [("schema", 2), ("code/api", 1), ("code/db", 2)]);
+        for (page, row) in [
+            (1, "| enum | The color of a card. |"),
+            (2, "| `add_fee` | function | Adds a fee. |"),
+            (2, "| `open_job` | view |  |"),
+        ] {
+            let markdown = &pages[page].markdown;
+            assert!(markdown.contains(row), "{row}\n{markdown}");
+        }
+    }
+
+    /// Two modules of one file can each have a `Store::open`. They are two
+    /// functions, and a reader who sees one doesn't know about the other.
+    #[test]
+    fn two_symbols_that_show_the_same_name_each_have_an_entry() {
+        let module = |name: &str| {
+            format!(
+                "pub mod {name} {{\n    pub struct Store;\n    impl Store {{\n        /// Opens the {name} store.\n        pub fn open() {{}}\n    }}\n}}\n"
+            )
+        };
+        let src = module("card") + &module("bank");
+        let repo = Repo::new("same-name", &[("src/lib.rs", &src)]);
+        let page = &repo.pages().pages[0];
+        assert_eq!(page.entries, 4, "{}", page.markdown);
+        for about in ["Opens the card store.", "Opens the bank store."] {
+            assert!(page.markdown.contains(about), "{}", page.markdown);
+        }
     }
 
     /// The point of the pages: they say what the code says now.
