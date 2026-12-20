@@ -1,0 +1,14 @@
+# The Pages contract applies to its builder, readers and serialized inputs.
+[[links]]
+doc = "docs/contracts/pages.md"
+code = [
+  ".github/workflows/pages.yml",
+  "scripts/check.sh",
+  "scripts/site/**",
+  "web/docs/**",
+  "crates/ply-ui/src/site.rs",
+  "crates/ply-ui/src/snapshot.rs",
+  "crates/ply-core/src/graph.rs",
+  "crates/ply-core/src/bundle.rs",
+  "crates/ply-cli/src/main.rs",
+]

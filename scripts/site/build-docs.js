@@ -138,6 +138,7 @@ function main() {
   });
 
   const data = {
+    site_schema_version: 1,
     project: snap.project,
     commit: snap.commit,
     repo_url: REPO_URL,
