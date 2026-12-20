@@ -24,7 +24,7 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 - **SQL strings and numbers that Ply didn't read**: a change to the string in `interval '1 day'`, `DATE '2020-01-01'`, or a table option such as `ENGINE='InnoDB'` is drift. So is a change to the number in `COST 100`, `ROWS 10`, or `DEFAULT -5`, and to the name in `@param`. In 0.1.1, none of these changes was drift, and `ply check --strict` passed on them.
 - **Upgrade SQL anchors**: the three preceding changes raise the hash rules for SQL to `sql-4`. After you upgrade, `ply check` reports `W_UNCLASSIFIED_DRIFT` on an anchor to a table that 0.1.1 read only in part, and on an anchor to a column that a constraint names. The warning fails `--strict`, although the code didn't change. Review the table, because 0.1.1 might have missed a change to it, and then run `ply ack`. If one of the strings, numbers, or names that 0.1.1 didn't read changed after your last `ply ack`, the anchor to that code gets `W_UNCLASSIFIED_DRIFT` too, and this time the code did change. An anchor to a false column, such as `[[table:room_bookings.EXCLUDE]]`, is broken, so delete it. Other SQL anchors pass.
 
-The lock format and the hash rules are the same as in 0.1.1, so you don't need to run `ply ack` after you upgrade.
+The lock format is the same as in 0.1.1, and the hash rules changed only for SQL. If no doc anchors SQL, you don't need to run `ply ack` after you upgrade. If one does, run `ply check --strict`, review what it reports, and then run `ply ack`. Until you do, a later change to that SQL is the warning `W_UNCLASSIFIED_DRIFT`, even if the signature changed.
 
 ## 0.1.1 (2026-12-16)
 
