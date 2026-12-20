@@ -67,4 +67,15 @@ function checkBundle(file, json) {
   assert.deepEqual(json.omitted, file.omitted, file.path + ' omissions');
 }
 
-module.exports = { readSite, checkBundle };
+// A stale yet well-formed SHA would send agents to a different revision.
+function checkRevision(data, index, head) {
+  assert.equal(data.commit, head, 'snapshot commit must match the checkout');
+  assert.ok(index.includes(`at commit ${head}.`), 'llms.txt commit must match the snapshot');
+  for (const doc of data.docs) {
+    if (doc.inactive || doc.kind === 'scratch') continue;
+    const url = `https://raw.githubusercontent.com/ply-3/ply/${head}/${doc.path}`;
+    assert.ok(index.includes(`(${url})`), 'llms.txt missing revision link for ' + doc.path);
+  }
+}
+
+module.exports = { readSite, checkBundle, checkRevision };

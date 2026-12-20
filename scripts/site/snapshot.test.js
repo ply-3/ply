@@ -5,11 +5,20 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { readSite, checkBundle } = require('./snapshot.js');
+const { execFileSync } = require('node:child_process');
+const { readSite, checkBundle, checkRevision } = require('./snapshot.js');
 const read = name => fs.readFileSync(path.join(process.argv[2], name), 'utf8');
 const data = readSite(read('site-data.js'));
 const index = read('llms.txt');
 assert.ok(data.docs.length && data.files.length, 'empty Pages export');
+const head = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: __dirname, encoding: 'utf8' }).trim();
+checkRevision(data, index, head);
+const stale = '0'.repeat(40);
+assert.throws(() => checkRevision({ ...data, commit: stale }, index, head), /snapshot commit/);
+assert.throws(() => checkRevision(data, index.replace(head, stale), head), /llms.txt commit/);
+const wrongLink = index.replace(`/${head}/`, `/${stale}/`);
+assert.throws(() => checkRevision(data, wrongLink, head), /revision link/);
+
 for (const file of data.files) {
   const bundle = 'context/' + file.path;
   assert.ok(index.includes(`(${bundle}.md)`), 'llms.txt omits ' + file.path);
