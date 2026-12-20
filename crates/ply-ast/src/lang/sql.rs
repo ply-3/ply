@@ -19,12 +19,13 @@
 //! and quotes are not: in PostgreSQL, `"Amount"` and `amount` are different
 //! columns.
 
+use std::ops::Range;
 use std::path::Path;
 
 use tree_sitter::Node;
 
 use super::{
-    add, flush, Collector, Emitter, Language, Manifests, Normalization, Pending, Structure,
+    add, flush, root_of, Collector, Emitter, Language, Manifests, Normalization, Pending, Structure,
 };
 use crate::comment::Comments;
 
@@ -55,7 +56,7 @@ impl Language for Sql {
     }
 
     fn hash_rules(&self) -> u32 {
-        2
+        3
     }
 
     fn extensions(&self) -> &'static [&'static str] {
@@ -216,7 +217,15 @@ fn own_children<'t>(node: Node<'t>, keyword: &str) -> Option<Vec<Node<'t>>> {
 }
 
 fn has_semicolon(node: Node<'_>) -> bool {
-    node.kind() == ";" || children(node).into_iter().any(has_semicolon)
+    semicolon(node).is_some()
+}
+
+/// The position of the first `;` in `node`.
+fn semicolon(node: Node<'_>) -> Option<usize> {
+    if node.kind() == ";" {
+        return Some(node.start_byte());
+    }
+    children(node).into_iter().find_map(semicolon)
 }
 
 fn push<'t>(
@@ -271,10 +280,11 @@ fn object_name(node: Node<'_>, cx: &Collector<'_>) -> Option<Vec<String>> {
 }
 
 /// A table, its columns, and its named table constraints. The table's
-/// signature covers the whole statement, `own`.
+/// signature covers the whole statement: the nodes in `own` up to its `;`, and
+/// the rest of it when error recovery ended the node too early.
 fn table<'t>(
     node: Node<'t>,
-    own: Vec<Node<'t>>,
+    mut own: Vec<Node<'t>>,
     cx: &mut Collector<'_>,
     scope: &[String],
     pending: &mut Vec<Pending<'t>>,
@@ -282,44 +292,141 @@ fn table<'t>(
     let Some(name) = object_name(node, cx) else {
         return;
     };
-    let columns = named_children(node)
-        .into_iter()
-        .find(|c| c.kind() == "column_definitions");
+    // Recovery can also run the node into the next statement, with an `ERROR`
+    // that holds this one's `;`. What follows the `;` isn't part of the table.
+    let end = own.iter().copied().find_map(semicolon);
+    let within = |n: &Node<'t>| end.is_none_or(|end| n.end_byte() <= end);
+    let columns = column_list(&own).filter(within);
+    let mut members = Members::default();
+    members.visit(&own);
+    own.retain(within);
     // `CREATE TABLE t AS SELECT ...` has a query instead of a column list.
-    let body = columns
-        .or_else(|| {
-            named_children(node)
-                .into_iter()
-                .find(|c| c.kind() == "create_query")
-        })
-        .into_iter()
-        .collect();
-    push(pending, scope, name.clone(), "table", node, own, body);
-
-    let Some(columns) = columns else {
+    let query = || own.iter().copied().find(|c| c.kind() == "create_query");
+    let body = columns.or_else(query).into_iter().collect();
+    let first = own.iter().copied().find(|c| !is_comment(*c));
+    let (Some(first), Some(last)) = (first, own.last().copied()) else {
         return;
     };
+    if let Some(rest) = rest_of_statement(&own, cx.source()) {
+        cx.continue_after(last, rest);
+    }
+    push(pending, scope, name.clone(), "table", first, own, body);
+
     let mut table_scope = scope.to_vec();
     table_scope.extend(name);
-    let mut depth = 0;
-    for member in children(columns) {
+    for member in members.found.into_iter().filter(within) {
         match member.kind() {
-            // Deeper than the list's own `(`, it's an element of a constraint.
-            "column_definition" if depth <= 1 && is_column(member, cx) => {
+            "column_definition" if is_column(member, cx) => {
                 member_symbol(member, "column", cx, &table_scope, pending);
             }
-            "constraints" => {
-                for constraint in named_children(member)
-                    .into_iter()
-                    .filter(|c| c.kind() == "constraint")
-                {
-                    member_symbol(constraint, "constraint", cx, &table_scope, pending);
-                }
-            }
+            "constraint" => member_symbol(member, "constraint", cx, &table_scope, pending),
             _ => {}
         }
-        depth += opened_parentheses(member);
     }
+}
+
+/// Finds the columns and the constraints of a table in the nodes of its
+/// statement.
+///
+/// After a constraint that the grammar can't parse, recovery can put the
+/// column list in an `ERROR`, and start another list at a `(` inside the
+/// constraint. It can also read the words after a column's type as another
+/// column. So a member is where SQL puts one, whichever list or error holds its
+/// node: directly inside the table's first parentheses, after a `(` or a `,`.
+/// The `(base)` of `INHERITS (base)` comes after they close.
+#[derive(Default)]
+struct Members<'t> {
+    found: Vec<Node<'t>>,
+    /// The number of parentheses that are open.
+    open: i32,
+    /// True after a `(` or a `,`, where a member can start.
+    starts: bool,
+    /// True after the `)` that closes the column list.
+    closed: bool,
+}
+
+impl<'t> Members<'t> {
+    fn visit(&mut self, nodes: &[Node<'t>]) {
+        for node in nodes.iter().copied().filter(|n| !is_comment(*n)) {
+            match node.kind() {
+                "column_definitions" | "constraints" | "ERROR" if node.child_count() > 0 => {
+                    self.visit(&children(node));
+                    continue;
+                }
+                "column_definition" | "constraint"
+                    if self.starts && self.open == 1 && !self.closed =>
+                {
+                    self.found.push(node);
+                }
+                _ => {}
+            }
+            self.open += opened_parentheses(node);
+            self.starts = matches!(node.kind(), "(" | ",");
+            self.closed |= node.kind() == ")" && self.open == 0;
+        }
+    }
+}
+
+/// The first column list in `nodes`. After two `EXCLUDE` constraints, recovery
+/// can put the table's column list in an `ERROR`, and read the elements of the
+/// second constraint as the column list.
+fn column_list<'t>(nodes: &[Node<'t>]) -> Option<Node<'t>> {
+    nodes.iter().find_map(|node| match node.kind() {
+        "column_definitions" => Some(*node),
+        "ERROR" => column_list(&named_children(*node)),
+        _ => None,
+    })
+}
+
+/// The source of a `CREATE TABLE` statement after `own`, the nodes that the
+/// grammar made for it, or `None` when they hold the whole statement.
+///
+/// When the grammar can't parse a constraint, such as `EXCLUDE`, recovery can
+/// end the table at the constraint's own `)`. The columns after it, and the
+/// table options, are then in an error outside the table's node. So is a table
+/// option that the grammar doesn't know, such as `TABLESPACE`.
+///
+/// The statement ends at its `;`. Some dialects, such as T-SQL, don't need
+/// one, so without it the next statement outside parentheses, or the end of the
+/// file, ends a table that recovery cut off inside its column list. Any other
+/// table without a `;` ends with `own`, and `GO` after it isn't part of it.
+fn rest_of_statement(own: &[Node<'_>], src: &[u8]) -> Option<Range<usize>> {
+    let last = *own.last()?;
+    let start = last.end_byte();
+    // Skip the walk for a statement that ends here, as nearly all do.
+    if matches!(src[start..].trim_ascii_start().first(), None | Some(b';')) {
+        return None;
+    }
+    let mut open: i32 = own.iter().copied().map(opened_parentheses).sum();
+    let cut_off = open > 0;
+    let mut has_tokens = false;
+    let mut cursor = root_of(last).walk();
+    let end = 'walk: loop {
+        let node = cursor.node();
+        let skipped = is_comment(node);
+        if node.start_byte() >= start && !skipped {
+            match node.kind() {
+                ";" => break node.start_byte(),
+                "statement" | "transaction" | "block" if open <= 0 => {
+                    break cut_off.then_some(node.start_byte())?;
+                }
+                "(" => open += 1,
+                ")" => open -= 1,
+                _ => {}
+            }
+            has_tokens = true;
+        }
+        if !skipped && cursor.goto_first_child_for_byte(start).is_some() {
+            continue;
+        }
+        while !cursor.goto_next_sibling() {
+            if !cursor.goto_parent() {
+                break 'walk cut_off.then_some(src.len())?;
+            }
+        }
+    };
+    let end = start + src[start..end].trim_ascii_end().len();
+    has_tokens.then_some(start..end)
 }
 
 /// False for the words of a table constraint that error recovery reads as a
@@ -330,12 +437,14 @@ fn table<'t>(
 /// `USING` and `WITH`. Both are reserved words, so a type has one of these
 /// names only in quotes. Without an index method, recovery reads
 /// `EXCLUDE (room` as a column with an error after its name. No column has a
-/// `(` after its name.
+/// `(` after its name. When the first item is `CONSTRAINT no_overlap EXCLUDE`,
+/// recovery reads a column named `CONSTRAINT`, which is reserved too.
 fn is_column(node: Node<'_>, cx: &Collector<'_>) -> bool {
-    let reserved = node.child_by_field_name("custom_type").is_some_and(|t| {
-        let name = cx.text(t);
-        name.eq_ignore_ascii_case("using") || name.eq_ignore_ascii_case("with")
-    });
+    let is = |field: &str, words: &[&str]| {
+        let text = node.child_by_field_name(field).map(|n| cx.text(n));
+        text.is_some_and(|text| words.iter().any(|w| text.eq_ignore_ascii_case(w)))
+    };
+    let reserved = is("custom_type", &["using", "with"]) || is("name", &["constraint"]);
     let called = children(node)
         .into_iter()
         .filter(|c| !is_comment(*c))
@@ -452,8 +561,13 @@ fn rewrite(e: &mut Emitter<'_, '_>, node: Node<'_>, field: Option<&str>) -> bool
         e.push(e.text(node).to_ascii_lowercase());
         return true;
     }
+    // Error recovery can skip text without making a node for it, as the second
+    // string in `AS 'MODULE_PATHNAME', 'charge'`. Emitting only the children
+    // would leave that text out of the hash. Where an error starts and ends is
+    // not emitted: depending on whitespace elsewhere in the file, recovery can
+    // put the same token inside or outside it.
     if node.is_error() {
-        error_with_skipped_text(e, node);
+        e.source_range(node, &node.byte_range());
         return true;
     }
     false
@@ -485,37 +599,10 @@ fn fills_alias_next(node: Node<'_>) -> bool {
         == Some("alias")
 }
 
-/// Emits the contents of an `ERROR` node, with the text that tree-sitter
-/// skipped inside it.
-///
-/// Error recovery can skip text without making a node for it, as the second
-/// string in `AS 'MODULE_PATHNAME', 'charge'`. Emitting only the children
-/// would leave that text out of the hash. Where an error starts and ends is
-/// not emitted: depending on whitespace elsewhere in the file, recovery can
-/// put the same token inside or outside it.
-fn error_with_skipped_text(e: &mut Emitter<'_, '_>, node: Node<'_>) {
-    let text = e.text(node);
-    let start = node.start_byte();
-    let mut cursor = 0;
-    for child in children(node) {
-        let from = child.start_byte().saturating_sub(start);
-        if let Some(gap) = text.get(cursor..from) {
-            for piece in gap.split_whitespace() {
-                e.push(piece.to_string());
-            }
-        }
-        e.node_in_field(child, None);
-        cursor = cursor.max(child.end_byte().saturating_sub(start));
-    }
-    if let Some(gap) = text.get(cursor..) {
-        for piece in gap.split_whitespace() {
-            e.push(piece.to_string());
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
+    use std::ops::Range;
+
     use crate::{Resolution, SymbolIndex, SymbolRecord};
 
     fn index(src: &str) -> SymbolIndex {
@@ -900,6 +987,12 @@ create or replace function add_fee(amount NUMERIC) returns NUMERIC language SQL 
             assert!(joins_statements(&joined, "create_function"), "{storage}");
             assert_eq!(alone, hashes(&joined, "money_same"), "{storage}");
         }
+        // A table's line is its own, not the line of the statement before it.
+        let joined =
+            class("money_key").replace(function, "-- The rooms.\nCREATE TABLE rooms (id int);\n");
+        assert!(joins_statements(&joined, "create_table"));
+        let line = joined.lines().count();
+        assert_eq!(unique(&index(&joined), "rooms").line, line);
 
         let operators = "CREATE OPERATOR !~~ (\n    PROCEDURE = money_not_like,\n    LEFTARG   = money_t,\n    RIGHTARG  = text,\n    NEGATOR   = ~~,\n    RESTRICT  = nlikesel,\n    JOIN      = nlikejoinsel\n);\n\nCREATE OPERATOR !~~* (\n    PROCEDURE = money_not_like,\n    LEFTARG   = money_t,\n    RIGHTARG  = text,\n    NEGATOR   = ~~*,\n    RESTRICT  = nlikesel,\n    JOIN      = nlikejoinsel\n);\n\nCREATE FUNCTION first_word(money_t, text, int) RETURNS text AS $$\n    SELECT (regexp_split_to_array($1::text, $2))[$3];\n$$ LANGUAGE sql IMMUTABLE STRICT;\n";
         assert!(joins_statements(operators, "create_procedure"));
@@ -953,11 +1046,31 @@ create or replace function add_fee(amount NUMERIC) returns NUMERIC language SQL 
             assert_eq!(symbols(&middle), real, "{constraint}, then a column");
         }
 
-        // With two constraints, recovery can start the column list at the
-        // second one's `(`, and all the real columns are lost.
+        // With two constraints, recovery can start another column list at the
+        // second one's `(`. The table's own list is then inside an error.
         let three = "id bigint PRIMARY KEY,\n  room int NOT NULL,\n  during tstzrange NOT NULL";
         let two = "EXCLUDE USING gist (room WITH =, during WITH &&), EXCLUDE USING gist (id WITH =, during WITH &&)";
-        assert_eq!(symbols(&table(&format!("{three},\n  {two}"))), []);
+        let real = symbols(&table(three));
+        assert_eq!(real.len(), 3);
+        assert_eq!(symbols(&table(&format!("{three},\n  {two}"))), real);
+
+        // Nor is a word that only looks like the start of a column: the first
+        // word of a named constraint, a word after a column's type, or a
+        // parent table. Recovery can also run a table's node into the next
+        // statement, whose columns belong to another table.
+        let first = "CONSTRAINT no_overlap EXCLUDE USING gist (during WITH &&)";
+        let overlap = "EXCLUDE USING gist (room WITH =, during WITH &&) WHERE (room > 0)";
+        for src in [
+            table(&format!("{first},\n  {three}")),
+            table(&format!("{three},\n  {overlap}")).replace(");\n", ") INHERITS (base);\n"),
+            format!(
+                "{}CREATEx TABLE rooms (name text);\n",
+                table(&format!("{three},\n  {overlap},\n  note text"))
+            ),
+        ] {
+            let found = symbols(&src);
+            assert!(found.iter().all(|s| real.contains(s)), "{src}{found:?}");
+        }
 
         // The constraint is part of the table's contract.
         let signature = |operator: &str| {
@@ -969,6 +1082,163 @@ create or replace function add_fee(amount NUMERIC) returns NUMERIC language SQL 
             .0
         };
         assert_ne!(signature("="), signature("<>"));
+    }
+
+    /// Copies of `src` with an `x` after one word that ends in `range`, each
+    /// with the position of the `x`.
+    fn word_edits(src: &str, range: Range<usize>) -> Vec<(usize, String)> {
+        let in_word = |at: usize| {
+            let byte = src.as_bytes().get(at);
+            byte.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_')
+        };
+        range
+            .filter(|&at| in_word(at) && !in_word(at + 1))
+            .map(|at| (at + 1, format!("{}x{}", &src[..=at], &src[at + 1..])))
+            .collect()
+    }
+
+    /// Asserts that every edit to `rest`, the end of the statement that
+    /// creates `room_bookings`, is drift on that table and on nothing else,
+    /// and that an edit to `next`, the statements after it, isn't.
+    fn assert_table_covers(head: &str, rest: &str, next: &str) {
+        let src = format!("{head}{rest};\n\n{next}");
+        let end = head.len() + rest.len();
+        let table_and_others = |src: &str| {
+            let (table, others): (Vec<SymbolRecord>, Vec<SymbolRecord>) = index(src)
+                .symbols()
+                .iter()
+                .filter(|s| !s.fqn.starts_with("room_bookings::"))
+                .cloned()
+                .partition(|s| s.fqn == "room_bookings");
+            let others: Vec<[String; 4]> = others
+                .into_iter()
+                .map(|s| [s.fqn, s.sig_hash, s.body_hash, s.text_hash])
+                .collect();
+            (table[0].clone(), others)
+        };
+        let (table, others) = table_and_others(&src);
+        assert_eq!(table.end_line, src[..end].lines().count(), "{src}");
+        let alone: Vec<[String; 4]> = index(next)
+            .symbols()
+            .iter()
+            .map(|s| [&s.fqn, &s.sig_hash, &s.body_hash, &s.text_hash].map(String::clone))
+            .collect();
+        assert_eq!(others, alone, "{src}");
+
+        let comment = src
+            .find("--")
+            .map_or(0..0, |at| at..at + src[at..].find('\n').unwrap_or_default());
+        for (at, edited) in word_edits(&src, head.len()..end) {
+            let (after, others_after) = table_and_others(&edited);
+            assert_eq!(
+                table.sig_hash == after.sig_hash,
+                comment.contains(&(at - 1)),
+                "{edited}"
+            );
+            assert_ne!(table.text_hash, after.text_hash, "{edited}");
+            assert_eq!(others, others_after, "{edited}");
+        }
+        for (_, edited) in word_edits(&src, end..src.len()) {
+            let (after, _) = table_and_others(&edited);
+            assert_eq!(table.sig_hash, after.sig_hash, "{edited}");
+            assert_eq!(table.body_hash, after.body_hash, "{edited}");
+        }
+    }
+
+    /// Error recovery usually ends a table's node at the `)` of an `EXCLUDE`
+    /// constraint, and leaves the rest of the statement in an error outside the
+    /// node. A schema change there must be drift on the table, or `ply check`
+    /// passes on it. The text hash must change too, or an upgrade that changes
+    /// the hash rules carries the change over as unchanged code. The statement
+    /// ends at its `;`, so an edit to the next one is not drift on the table.
+    #[test]
+    fn sql_edits_after_an_exclusion_constraint_drift_the_table() {
+        let overlap = "EXCLUDE USING gist (room WITH =, during WITH &&)";
+        let columns = "id bigint PRIMARY KEY,\n  room int NOT NULL,\n  ";
+        let constraints = [
+            format!("{columns}{overlap}"),
+            format!("{columns}{overlap} WHERE (room > 0)"),
+            format!("{columns}CONSTRAINT no_overlap {overlap}"),
+            format!("{columns}EXCLUDE (room WITH =)"),
+            format!("{columns}{overlap},\n  {overlap}"),
+            format!("{columns}{overlap},\n  price int,\n  {overlap}"),
+            overlap.to_string(),
+        ];
+        let rests = [
+            ",\n  during tstzrange NOT NULL,\n  note text\n)",
+            ",\n  owner int REFERENCES people (id) ON DELETE CASCADE, -- who; when\n  note text DEFAULT 'a;b',\n  price numeric(10, 2) CHECK (price > 0),\n  CONSTRAINT one UNIQUE (room, owner)\n) WITH (fillfactor = 70)",
+            ",\n  note text\n) PARTITION BY RANGE (during) TABLESPACE fast",
+        ];
+        // The grammar can't parse the first statement of the second group.
+        let nexts = [
+            "CREATE TABLE rooms (id int, name text);\nCREATE VIEW open AS SELECT id FROM rooms;\n",
+            "CREATE DOMAIN cents AS bigint;\nCREATE TABLE rooms (id int, name text);\n",
+        ];
+        for constraint in &constraints {
+            for rest in rests {
+                for next in nexts {
+                    let head = format!("CREATE TABLE room_bookings (\n  {constraint}");
+                    assert_table_covers(&head, rest, next);
+                }
+            }
+        }
+    }
+
+    /// A statement without a `;` ends at the next statement or at the end of
+    /// the file. A table that recovery cut off inside its column list still
+    /// goes on until there, so a change to its last columns is drift. A table
+    /// whose node is whole doesn't: T-SQL scripts put `GO` after it, and what
+    /// follows `GO` is another statement.
+    #[test]
+    fn sql_tables_without_a_semicolon_end_where_they_end() {
+        let table = |src: &str| {
+            let idx = index(src);
+            let table = unique(&idx, "room_bookings").clone();
+            (table.sig_hash, table.text_hash, table.end_line)
+        };
+        let cut_off = "CREATE TABLE room_bookings (\n  room int,\n  EXCLUDE USING gist (room WITH =),\n  note text\n)";
+        let (sig, text, end_line) = table(cut_off);
+        assert_eq!(end_line, 5);
+        let edited = table(&cut_off.replace("note text", "note int"));
+        assert_ne!((&sig, &text), (&edited.0, &edited.1));
+        assert_eq!((sig, text, 5), table(&format!("{cut_off};\n")));
+
+        let whole = "CREATE TABLE room_bookings (\n  room int,\n  note text\n)";
+        for after in [
+            "\nGO\n",
+            "\nGO\nPRINT 'done'\nGO\n",
+            "\nCREATE UNIQUE INDEX by_room ON room_bookings (room);\n",
+            "\n-- The end.\n",
+        ] {
+            assert_eq!(table(whole), table(&format!("{whole}{after}")), "{after}");
+        }
+        // A comment before the `;` isn't a reason to change the text hash.
+        assert_eq!(table(whole), table(&format!("{whole} -- The end.\n;\n")));
+    }
+
+    /// A column is directly inside the table's own parentheses, after a `(` or
+    /// a `,`. Recovery also reads a distribution key and a template placeholder
+    /// as columns. They must not add a column to the table, or reach the hash
+    /// of the real column that they name.
+    #[test]
+    fn sql_words_outside_the_column_list_are_not_columns() {
+        let columns = |src: &str| -> Vec<(String, String)> {
+            let idx = index(src);
+            let columns = idx.symbols().iter().filter(|s| s.kind == "column");
+            columns
+                .map(|s| (s.fqn.clone(), s.sig_hash.clone()))
+                .collect()
+        };
+        let plain = "CREATE TABLE room_bookings (\n  room int,\n  note text\n);\n";
+        let real = columns(plain);
+        assert_eq!(real.len(), 2);
+        for src in [
+            plain.replace(");", ") SORTKEY (room text);"),
+            plain.replace("  note", "  ${PREFIX} text,\n  note"),
+        ] {
+            assert!(!index(&src).files_with_syntax_errors().is_empty(), "{src}");
+            assert_eq!(columns(&src), real, "{src}");
+        }
     }
 
     /// `exclude` is a column name that PostgreSQL accepts, and a quoted

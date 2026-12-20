@@ -277,6 +277,9 @@ pub struct Collector<'a> {
     src: &'a [u8],
     file: &'a Path,
     norm: &'static Normalization,
+    /// Source that continues a declaration after its last node, by the ID of
+    /// that node. See [`Self::continue_after`].
+    rest: HashMap<usize, Range<usize>>,
     out: &'a mut Vec<SymbolRecord>,
 }
 
@@ -291,8 +294,18 @@ impl<'a> Collector<'a> {
             src,
             file,
             norm,
+            rest: HashMap::new(),
             out,
         }
+    }
+
+    /// Records that a declaration whose last node is `node` goes on in the
+    /// source in `range`, which is after `node`. Error recovery can end a
+    /// declaration too early and leave the rest of it in an error somewhere
+    /// else in the tree. The declaration hash, the text hash, and the symbol's
+    /// lines then cover `range` too.
+    pub fn continue_after(&mut self, node: Node<'_>, range: Range<usize>) {
+        self.rest.insert(node.id(), range);
     }
 
     /// The source text of `node`.
@@ -333,8 +346,13 @@ impl<'a> Collector<'a> {
         for node in &item.context {
             sig.header(*node);
         }
+        let mut rest = Vec::new();
         for node in &item.declaration {
             sig.node(*node);
+            if let Some(range) = self.rest.get(&node.id()) {
+                sig.source_range(root_of(*node), range);
+                rest.push(range.clone());
+            }
         }
         let mut body_tokens = Vec::new();
         let mut body = Emitter::new(self.norm, self.src, false, &mut body_tokens);
@@ -352,8 +370,9 @@ impl<'a> Collector<'a> {
             .iter()
             .chain(item.body.iter())
             .map(|n| n.end_position().row + 1)
+            .chain(rest.iter().map(|r| line_at(self.src, r.end)))
             .fold(item.node.end_position().row + 1, usize::max);
-        let text_hash = hash_text(self.src, &hashed_ranges(self.src, &item, keyword));
+        let text_hash = hash_text(self.src, &hashed_ranges(self.src, &item, keyword, rest));
         self.out.push(SymbolRecord {
             fqn: item.segments.join("::"),
             segments: item.segments,
@@ -371,10 +390,23 @@ impl<'a> Collector<'a> {
     }
 }
 
+/// The root of the tree that `node` is in.
+fn root_of(node: Node<'_>) -> Node<'_> {
+    std::iter::successors(Some(node), Node::parent)
+        .last()
+        .unwrap_or(node)
+}
+
+/// The 1-based line of the byte at `at`.
+fn line_at(src: &[u8], at: usize) -> usize {
+    src[..at].iter().filter(|b| **b == b'\n').count() + 1
+}
+
 /// The source that a symbol's declaration hash and body hash are computed
 /// from, as byte ranges in source order that don't overlap: the headers in
 /// `item.context` without their bodies, as [`Emitter::header`] reads them, the
-/// declaration, the body, and the `keyword` of [`Collector::emit_inside`].
+/// declaration, with the `rest` of it from [`Collector::continue_after`], the
+/// body, and the `keyword` of [`Collector::emit_inside`].
 ///
 /// The whitespace after a header's body is left out. The Ruby grammar counts
 /// it to the body or not, depending on the line ending.
@@ -382,8 +414,13 @@ impl<'a> Collector<'a> {
 /// Every node that reaches a hash has to be here. If one is left out, an edit
 /// to it changes the hash and not the text hash, and Ply then calls changed
 /// code unchanged after an upgrade.
-fn hashed_ranges(src: &[u8], item: &Item<'_>, keyword: Option<Node<'_>>) -> Vec<Range<usize>> {
-    let mut ranges: Vec<Range<usize>> = Vec::new();
+fn hashed_ranges(
+    src: &[u8],
+    item: &Item<'_>,
+    keyword: Option<Node<'_>>,
+    rest: Vec<Range<usize>>,
+) -> Vec<Range<usize>> {
+    let mut ranges = rest;
     for header in &item.context {
         match header.child_by_field_name("body") {
             Some(inner) => {
@@ -563,6 +600,41 @@ impl<'s, 'o> Emitter<'s, 'o> {
         let prev = std::mem::replace(&mut self.flat, true);
         self.child(node, None);
         self.flat = prev;
+    }
+
+    /// Appends the tokens of the source in `range` under `node`: the nodes in
+    /// it, and the text between them that has no node, without its whitespace.
+    /// Inside an error, tree-sitter can skip text without making a node for it.
+    /// A node that `range` covers in part has no shape marker.
+    pub fn source_range(&mut self, node: Node, range: &Range<usize>) {
+        let mut at = range.start.max(node.start_byte());
+        let mut cursor = node.walk();
+        let mut found = if at > node.start_byte() {
+            cursor.goto_first_child_for_byte(at).is_some()
+        } else {
+            cursor.goto_first_child()
+        };
+        while found && cursor.node().start_byte() < range.end {
+            let child = cursor.node();
+            self.skipped_text(at..child.start_byte());
+            if range.start <= child.start_byte() && child.end_byte() <= range.end {
+                self.child(child, None);
+            } else {
+                self.source_range(child, range);
+            }
+            at = at.max(child.end_byte());
+            found = cursor.goto_next_sibling();
+        }
+        self.skipped_text(at..node.end_byte().min(range.end));
+    }
+
+    /// Appends the words of the source in `range`, which no node covers.
+    fn skipped_text(&mut self, range: Range<usize>) {
+        let src = self.src;
+        let text = src.get(range).and_then(|t| std::str::from_utf8(t).ok());
+        for word in text.unwrap_or_default().split_whitespace() {
+            self.push(word);
+        }
     }
 
     fn is_comment(&self, node: &Node) -> bool {
