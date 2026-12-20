@@ -56,7 +56,7 @@ impl Language for Sql {
     }
 
     fn hash_rules(&self) -> u32 {
-        3
+        4
     }
 
     fn extensions(&self) -> &'static [&'static str] {
@@ -568,6 +568,20 @@ fn rewrite(e: &mut Emitter<'_, '_>, node: Node<'_>, field: Option<&str>) -> bool
     // put the same token inside or outside it.
     if node.is_error() {
         e.source_range(node, &node.byte_range());
+        return true;
+    }
+    // Outside an error, the grammar makes no node for some tokens when the node
+    // around them has other children: the string in `interval '1 day'` and
+    // `ENGINE='InnoDB'`, and the number in `COST 100` and `DEFAULT -5`. A keyword
+    // hides only a word that its kind implies, the first one in `CHARACTER
+    // VARYING`, whose case is formatting.
+    if node.child_count() > 0 && !kind.starts_with("keyword_") {
+        if let Some(field) = field {
+            e.field(field);
+        }
+        e.open(kind);
+        e.children_and_text(node);
+        e.close();
         return true;
     }
     false
@@ -1256,6 +1270,129 @@ create or replace function add_fee(amount NUMERIC) returns NUMERIC language SQL 
             .map(|s| s.fqn.trim_start_matches("rules::"))
             .collect();
         assert_eq!(columns, ["exclude", "EXCLUDE", "a", "b", "price", "c"]);
+    }
+
+    /// The grammar makes no node for some strings, numbers, and names, even in
+    /// SQL that it parses, when the node around them has other children. They
+    /// hold a retention period, a storage engine, or a default value, so a
+    /// change to one must be drift, or `ply check` passes on it.
+    #[test]
+    fn sql_text_that_the_grammar_gives_no_node_is_hashed() {
+        let view = |query: &str| format!("CREATE VIEW v AS SELECT {query} FROM t;\n");
+        let sql = |body: &str| {
+            format!("CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql AS $$ SELECT {body} $$;\n")
+        };
+        let function = |attributes: &str| {
+            format!("CREATE FUNCTION f(a int) RETURNS int LANGUAGE sql {attributes} AS $$ SELECT a $$;\n")
+        };
+        let table = |options: &str| format!("CREATE TABLE t (a int) {options};\n");
+        let column = |default: &str| format!("CREATE TABLE t (a int, b text DEFAULT {default});\n");
+
+        // The statement with each value, the symbol, and whether the change
+        // is to its signature. Otherwise it's to its body.
+        let cases = [
+            (
+                view("interval '1 day'"),
+                view("interval '2 days'"),
+                "v",
+                false,
+            ),
+            (
+                view("interval $$1 day$$"),
+                view("interval $$2 days$$"),
+                "v",
+                false,
+            ),
+            (
+                view("DATE '2020-01-01'"),
+                view("DATE '2021-01-01'"),
+                "v",
+                false,
+            ),
+            (
+                view("timestamptz '2020-01-01 00:00'"),
+                view("timestamptz '2020-01-01 01:00'"),
+                "v",
+                false,
+            ),
+            (view("a + -5"), view("a + -6"), "v", false),
+            (view("@limit"), view("@offset"), "v", false),
+            (
+                view("'a' /* and */ 'b'"),
+                view("'a' /* and */ 'c'"),
+                "v",
+                false,
+            ),
+            (
+                sql("now() - interval '1 day'"),
+                sql("now() - interval '2 days'"),
+                "f",
+                false,
+            ),
+            (function("COST 100"), function("COST 200"), "f", true),
+            (function("ROWS 10"), function("ROWS 20"), "f", true),
+            (
+                table("ENGINE='InnoDB'"),
+                table("ENGINE='MyISAM'"),
+                "t",
+                true,
+            ),
+            (table("COMMENT='a'"), table("COMMENT='b'"), "t", true),
+            (
+                table("TBLPROPERTIES ('owner' = 'me')"),
+                table("TBLPROPERTIES ('owner' = 'you')"),
+                "t",
+                true,
+            ),
+            (
+                table("TBLPROPERTIES ('owner' = 'me')"),
+                table("TBLPROPERTIES ('team' = 'me')"),
+                "t",
+                true,
+            ),
+            (
+                column("DATE '2020-01-01'"),
+                column("DATE '2021-01-01'"),
+                "t::b",
+                true,
+            ),
+            (column("-5"), column("-6"), "t::b", true),
+            (column("-5"), column("-6"), "t", true),
+            // Whitespace inside a string is part of its value.
+            (
+                view("interval '1 day'"),
+                view("interval '1  day'"),
+                "v",
+                false,
+            ),
+            (table("COMMENT='a b'"), table("COMMENT='a  b'"), "t", true),
+        ];
+        for (before, after, target, in_signature) in cases {
+            for src in [&before, &after] {
+                let errors = index(src).files_with_syntax_errors().len();
+                assert_eq!(errors, 0, "{src}: this test is about SQL that parses");
+            }
+            let (old, new) = (hashes(&before, target), hashes(&after, target));
+            if in_signature {
+                assert_ne!(old.0, new.0, "{before}{after}");
+            } else {
+                assert_eq!(old.0, new.0, "{before}{after}");
+                assert_ne!(old.1, new.1, "{before}{after}");
+            }
+        }
+    }
+
+    /// The text around such a string or number is formatting, as it is around
+    /// any other token. `CHARACTER VARYING` is a keyword whose first word has no
+    /// node, and the case of a keyword is formatting.
+    #[test]
+    fn sql_formatting_around_text_without_a_node_does_not_change_hashes() {
+        let src = "CREATE TABLE t (a int DEFAULT -5, b CHARACTER VARYING(20)) ENGINE='InnoDB' COMMENT='a b';\nCREATE FUNCTION f(a int) RETURNS int LANGUAGE sql COST 100 AS $$ SELECT now() - interval '1 day' $$;\n";
+        let reformatted = "create table t (\n  a int default - 5,\n  b character  varying (20)\n)\nengine = 'InnoDB' -- The engine.\nCOMMENT = /* what */ 'a b'\n;\ncreate function f(a int) returns int language sql\n  cost /* high */\n  100\nas $$\n  select now() - INTERVAL\n    '1 day'\n$$;\n";
+        assert!(index(reformatted).files_with_syntax_errors().is_empty());
+        for target in ["t", "t::a", "t::b", "f"] {
+            assert_eq!(hashes(src, target), hashes(reformatted, target), "{target}");
+        }
     }
 
     /// For each token of `src`, in order, whether it is inside an `ERROR`.

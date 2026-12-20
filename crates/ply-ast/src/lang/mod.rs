@@ -628,6 +628,34 @@ impl<'s, 'o> Emitter<'s, 'o> {
         self.skipped_text(at..node.end_byte().min(range.end));
     }
 
+    /// Appends the tokens of `node`'s children, and the text between them that
+    /// has no node. A grammar can match a token with a hidden rule, and the token
+    /// is then part of `node` and of none of its children. Such text is one
+    /// token with its whitespace, as a leaf node is, because it can be a string.
+    pub fn children_and_text(&mut self, node: Node) {
+        let mut cursor = node.walk();
+        let mut at = node.start_byte();
+        for (idx, child) in node.children(&mut cursor).enumerate() {
+            self.hidden_text(at..child.start_byte());
+            let field = u32::try_from(idx)
+                .ok()
+                .and_then(|i| node.field_name_for_child(i));
+            self.child(child, field);
+            at = child.end_byte();
+        }
+        self.hidden_text(at..node.end_byte());
+    }
+
+    /// Appends the source in `range`, which no node covers, as one token.
+    fn hidden_text(&mut self, range: Range<usize>) {
+        let src = self.src;
+        let text = src.get(range).and_then(|t| std::str::from_utf8(t).ok());
+        let text = text.unwrap_or_default().trim();
+        if !text.is_empty() {
+            self.push(text);
+        }
+    }
+
     /// Appends the words of the source in `range`, which no node covers.
     fn skipped_text(&mut self, range: Range<usize>) {
         let src = self.src;
