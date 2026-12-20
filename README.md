@@ -240,7 +240,7 @@ To use another tool with Ply, add its folder to `docs`, and describe its layout 
 
 ### Search existing docs
 
-Build from source for search. The `v0.1.1` release predates it. You can search the docs Ply reads before running `ply init` or linking anything.
+You can search the docs Ply reads before running `ply init` or linking anything.
 
 ```sh
 ply search "session token"
@@ -357,16 +357,16 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ply-3/ply@v0.1.1
+      - uses: ply-3/ply@v0.2.0
 ```
 
 The action needs the full history to find the merge base, so `fetch-depth: 0` is required. If the checkout is shallow, the action fails and says so. The action doesn't push or fetch, so `persist-credentials: false` keeps the token out of `.git/config` and costs nothing.
 
-The action runs with a token that can write pull request comments. A tag can be moved. To make sure that a later push to the action can't change what runs in your repository, replace `v0.1.1` with a commit SHA. The action then builds `ply` from source. The action pins its own dependencies to commit SHAs for the same reason.
+The action runs with a token that can write pull request comments. A tag can be moved. To make sure that a later push to the action can't change what runs in your repository, replace `v0.2.0` with a commit SHA. The action then builds `ply` from source. The action pins its own dependencies to commit SHAs for the same reason.
 
 The action gets `ply` in one of two ways:
 
-- **Release tag**: if you pin the action to a release tag, such as `ply-3/ply@v0.1.1`, it downloads the prebuilt binary for that tag and checks its SHA-256 checksum. The release workflow builds binaries for Linux and macOS on x86_64 and ARM64.
+- **Release tag**: if you pin the action to a release tag, such as `ply-3/ply@v0.2.0`, it downloads the prebuilt binary for that tag and checks its SHA-256 checksum. The release workflow builds binaries for Linux and macOS on x86_64 and ARM64.
 - **Branch or commit**: if you pin the action to a branch or a commit SHA, it builds `ply` from that source with the pinned Rust toolchain. The runner caches the binary by a hash of the source, so the build runs once for each version. It also caches the compiled dependencies by `Cargo.lock` and the toolchain, so a new version recompiles only Ply's own crates.
 
 GitHub scopes a cache to the branch that saved it, and a pull request can also restore caches from its base branch. A run on a pull request alone never fills the cache for the next pull request. To share it, also run the workflow on pushes to the default branch, with `base: ${{ github.event.before }}` and `comment: false` for that event. This repository's [`ply-report.yml`](.github/workflows/ply-report.yml) does that.
@@ -403,7 +403,7 @@ Only protocol tests check the server. No editor has run it end to end. VS Code, 
 
 ## Use the MCP server
 
-`ply mcp` speaks the Model Context Protocol (MCP) over standard input and output, so a coding agent can call Ply as tools. The server only reads: it doesn't edit files, acknowledge drift, or write generated views. It's on `main`, and release `v0.1.1` doesn't have it.
+`ply mcp` speaks the Model Context Protocol (MCP) over standard input and output, so a coding agent can call Ply as tools. The server only reads: it doesn't edit files, acknowledge drift, or write generated views.
 
 To use it, configure your MCP client to start `ply mcp` in the repository root. For a client that reads `.mcp.json`, add the following file to the repository root:
 
@@ -460,7 +460,7 @@ For the technical design, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ## Status and roadmap
 
-The latest release is [`v0.1.1`](https://github.com/ply-3/ply/releases/tag/v0.1.1). In the roadmap and the specs, version labels such as v0.4 name milestones, not releases.
+The latest release is [`v0.2.0`](https://github.com/ply-3/ply/releases/tag/v0.2.0). In the roadmap and the specs, version labels such as v0.4 name milestones, not releases.
 
 The roadmap is in [docs/ROADMAP.md](./docs/ROADMAP.md). It lists what shipped on `main`, the next deliverables in build order with the gate for each, later work, and what is out of scope. It also gives the state of every spec step: shipped, next, later, or dropped.
 

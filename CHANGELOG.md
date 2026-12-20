@@ -2,8 +2,10 @@
 
 This file lists the changes that people who run Ply notice. A release's tag is `v` and the version. Until version 1.0, a minor version can change commands, settings, and file formats.
 
-## Unreleased
+## 0.2.0 (2026-12-19)
 
+- **The repository is `ply-3/ply`**: if a workflow has `uses: innerply/ply@v0.1.1`, change it to `uses: ply-3/ply@v0.2.0`. GitHub Actions doesn't follow a renamed owner. Releases from this one on are signed under `ply-3/ply`. To verify an earlier archive, see "Install" in the README.
+- **`ply` shows an overview**: without a command, `ply` shows which docs you can search, which have working code links, and which lack one, and it suggests a search. It writes nothing and needs no setup. In 0.1.1, it printed the usage text and exited with code 2. `ply init` shows the same overview after it writes `ply.toml`, and `ply overview --json` lists every searchable doc.
 - **Search existing docs** with `ply search "session token"`. It finds matching sections without anchors or mappings. Use `--json` or the `ply_search` MCP tool for the same paginated results.
 - **`ply mcp` is a server**: `ply mcp` runs a read-only Model Context Protocol (MCP) server over standard input and output. A coding agent's client starts it and calls four tools, `ply_context`, `ply_search`, `ply_check`, and `ply_diff`. The server answers MCP revision `2026-07-28` and the `initialize` handshake of revisions `2025-11-25` and `2025-06-18`. In 0.1.1, `ply mcp` without `--manifest` failed. To set it up, see "Use the MCP server" in the README.
 - **`ply mcp --manifest`**: the manifest lists the four tools the server can answer. It omits `ply_status` until progress tracking ships. `ply_context` gains the `change` and `format` arguments.
@@ -14,6 +16,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 - **`tokens_used` in `ply context --json`**: the value is the size of the printed bundle, and it was the size of the docs' text. No field was removed, and `reason` and `relevance` still list every anchor.
 - **Two records for one anchor**: every command that reads `.ply/anchors.lock`, `ply ack` included, refuses a lock that holds more than one record for the same binding doc or anchor, and the error names the lines. In 0.1.1, Ply read the last of them. A hand edit, or a merge that kept both sides of a conflict in the lock, could put a record with the current hashes after the acknowledged one, and `ply check` then reported no drift. To fix the file, delete the lines that the error names, review the doc, and run `ply ack <doc>`. `ply ack` doesn't rewrite such a lock, because two records for an anchor don't say what was acknowledged before. When the lock at the base commit holds such records, `ply diff` prints a note and lists the change's record for that anchor as acknowledged, so the change that fixes the lock can pass. It lists a binding doc with two such records as edited, or as removed if the change removes it.
 - **Faster pull request reports**. When `ply diff` builds drift evidence for `--format json` or `--summary-out`, it shares a Git process for ordinary file reads and parses each base source path at most once across all anchors. In a generated Rust repository with 1,000 edits and 200 function moves (1,400 changed files in total), the JSON report used 9 Git processes, down from 1,423 in 0.1.1.
+
+The lock format and the hash rules are the same as in 0.1.1, so you don't need to run `ply ack` after you upgrade.
 
 ## 0.1.1 (2026-12-16)
 
