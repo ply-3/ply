@@ -21,7 +21,7 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 - **Faster pull request reports**. When `ply diff` builds drift evidence for `--format json` or `--summary-out`, it shares a Git process for ordinary file reads and parses each base source path at most once across all anchors. In a generated Rust repository with 1,000 edits and 200 function moves (1,400 changed files in total), the JSON report used 9 Git processes, down from 1,423 in 0.1.1.
 - **PostgreSQL `EXCLUDE` constraints**: the elements of a constraint such as `EXCLUDE USING gist (room WITH =, during WITH &&)` aren't columns. In 0.1.1, Ply listed a column named `EXCLUDE`, and it hashed the element `during WITH` as part of the column `during`. This change raises the hash rules for SQL to `sql-2`. After you upgrade, `ply check` reports `W_UNCLASSIFIED_DRIFT` on an anchor to a column that a constraint names this way, which fails `--strict`, although the column didn't change. Review it, and then run `ply ack`. An anchor to a false column, such as `[[table:room_bookings.EXCLUDE]]`, is broken, so delete it. Other SQL anchors pass.
 
-The lock format and the hash rules are the same as in 0.1.1, so you don't need to run `ply ack` after you upgrade.
+The lock format is the same as in 0.1.1, and the hash rules changed only for SQL. If no doc anchors SQL, you don't need to run `ply ack` after you upgrade. If one does, run `ply check --strict`, review what it reports, and then run `ply ack`. Until you do, a later change to that SQL is the warning `W_UNCLASSIFIED_DRIFT`, even if the signature changed.
 
 ## 0.1.1 (2026-12-16)
 
