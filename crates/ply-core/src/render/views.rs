@@ -29,29 +29,39 @@ pub(super) fn view_schema(query: &Query, cx: &ViewContext<'_>) -> Result<Vec<Str
     let args = Args::new(query, &["path"])?;
     let paths = args.strings("path")?;
 
-    let schema_files = |s: &&SymbolRecord| {
-        s.file
-            .extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| SCHEMA_EXTENSIONS.contains(&e))
-            && in_paths(&s.file, &paths)
-    };
-    let symbols: Vec<&SymbolRecord> = cx.syms.symbols().iter().filter(schema_files).collect();
+    schema_table((cx.syms.symbols().iter()).filter(|s| in_paths(&s.file, &paths))).ok_or_else(
+        || {
+            format!(
+                "`{}` matches no SQL table or Proto message or service",
+                render_query(query)
+            )
+        },
+    )
+}
 
-    let mut containers: Vec<(&SymbolRecord, &str)> = symbols
-        .iter()
-        .filter_map(|s| {
-            SCHEMA_KINDS
-                .iter()
-                .find(|(kind, _)| *kind == s.kind)
-                .map(|(_, member)| (*s, *member))
-        })
+/// The member kind that the schema view lists for `symbol`, or `None` when
+/// `symbol` isn't a table, a message, or a service in a schema file.
+pub(crate) fn schema_member_kind(symbol: &SymbolRecord) -> Option<&'static str> {
+    let extension = symbol.file.extension()?.to_str()?;
+    if !SCHEMA_EXTENSIONS.contains(&extension) {
+        return None;
+    }
+    (SCHEMA_KINDS.iter())
+        .find(|(kind, _)| *kind == symbol.kind)
+        .map(|(_, member)| *member)
+}
+
+/// The schema view's table for the containers in `symbols`, or `None` when
+/// there are none.
+pub(crate) fn schema_table<'a>(
+    symbols: impl Iterator<Item = &'a SymbolRecord>,
+) -> Option<Vec<String>> {
+    let symbols: Vec<&SymbolRecord> = symbols.collect();
+    let mut containers: Vec<(&SymbolRecord, &str)> = (symbols.iter())
+        .filter_map(|s| Some((*s, schema_member_kind(s)?)))
         .collect();
     if containers.is_empty() {
-        return Err(format!(
-            "`{}` matches no SQL table or Proto message or service",
-            render_query(query)
-        ));
+        return None;
     }
     containers.sort_by(|(a, _), (b, _)| {
         (file_key(&a.file), &a.fqn, &a.kind).cmp(&(file_key(&b.file), &b.fqn, &b.kind))
@@ -81,7 +91,7 @@ pub(super) fn view_schema(query: &Query, cx: &ViewContext<'_>) -> Result<Vec<Str
             code(&file_key(&container.file)),
         ]));
     }
-    Ok(out)
+    Some(out)
 }
 
 /// Each indexed source file under `path`, with the active docs that anchor it.

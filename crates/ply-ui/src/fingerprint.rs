@@ -11,7 +11,7 @@ use std::path::Path;
 use ply_ast::is_skipped_dir_name;
 use ply_core::{PlyConfig, LINKS_PATH, LOCK_PATH};
 use sha2::{Digest, Sha256};
-use walkdir::WalkDir;
+use walkdir::{DirEntry, WalkDir};
 
 use crate::history::head_commit;
 
@@ -34,14 +34,23 @@ pub fn fingerprint(root: &Path) -> String {
             root,
             doc_root,
             &mut entries,
-            |name| name == ".git",
+            |dir| dir.file_name() == ".git",
             |ext| ext == "md",
         );
     }
     for code_root in &cfg.page_roots() {
-        walk(root, code_root, &mut entries, is_skipped_dir_name, |ext| {
-            ply_ast::lang::for_extension(ext).is_some()
-        });
+        // The index reads no other checkout below a root, such as a worktree
+        // under `.claude/worktrees/`, so an edit there changes no snapshot.
+        walk(
+            root,
+            code_root,
+            &mut entries,
+            |dir| {
+                is_skipped_dir_name(&dir.file_name().to_string_lossy())
+                    || dir.path().join(".git").exists()
+            },
+            |ext| ply_ast::lang::for_extension(ext).is_some(),
+        );
     }
     entries.sort();
     entries.dedup();
@@ -57,15 +66,13 @@ fn walk(
     root: &Path,
     sub: &str,
     entries: &mut Vec<String>,
-    skip_dir: impl Fn(&str) -> bool,
+    skip_dir: impl Fn(&DirEntry) -> bool,
     keep_ext: impl Fn(&str) -> bool,
 ) {
     let base = root.join(sub);
     for item in WalkDir::new(&base)
         .into_iter()
-        .filter_entry(|e| {
-            e.depth() == 0 || !e.file_type().is_dir() || !skip_dir(&e.file_name().to_string_lossy())
-        })
+        .filter_entry(|e| e.depth() == 0 || !e.file_type().is_dir() || !skip_dir(e))
         .filter_map(Result::ok)
     {
         if !item.file_type().is_file() {

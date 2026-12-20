@@ -168,7 +168,8 @@ pub struct SymbolIndex {
     /// All symbols, sorted by file and line so that every run is deterministic.
     symbols: Vec<SymbolRecord>,
     by_short_name: HashMap<String, Vec<usize>>,
-    files: usize,
+    /// Every indexed file, in index order. A file can declare no symbol.
+    files: Vec<PathBuf>,
     /// Count of unindexed source files, by extension.
     unsupported: BTreeMap<String, usize>,
     /// Indexed files that the grammar could not parse cleanly, in index order.
@@ -275,9 +276,9 @@ impl SymbolIndex {
             };
             index.symbols.extend(records);
             if syntax_error {
-                index.syntax_errors.push(file.rel);
+                index.syntax_errors.push(file.rel.clone());
             }
-            index.files += 1;
+            index.files.push(file.rel);
             entries.extend(entry);
         }
         if let Some(cache) = cache {
@@ -346,7 +347,7 @@ impl SymbolIndex {
         if syntax_error {
             self.syntax_errors.push(rel.to_path_buf());
         }
-        self.files += 1;
+        self.files.push(rel.to_path_buf());
         Ok(())
     }
 
@@ -485,6 +486,17 @@ impl SymbolIndex {
             .collect()
     }
 
+    /// Whether a symbol is declared in the repo-relative file or directory
+    /// `path`. A snapshot asks this for every file, so it doesn't compare the
+    /// path with every symbol: they are sorted by file, and the first one at or
+    /// after `path` is in it if any is. Another spelling, such as `./src`, can
+    /// sort elsewhere, so a miss is checked against all of them.
+    pub fn has_symbol_in(&self, path: &str) -> bool {
+        let at = (self.symbols).partition_point(|s| s.file.as_path() < Path::new(path));
+        let found = |s: &SymbolRecord| path_matches(&s.file, path);
+        self.symbols.get(at).is_some_and(found) || self.symbols.iter().any(found)
+    }
+
     /// The shortest anchor that names `symbol` and no other symbol of this
     /// index, such as `sym:KnowledgeGraph::compile_context`, or `None` when
     /// no anchor does.
@@ -551,7 +563,13 @@ impl SymbolIndex {
     }
 
     pub fn total_files(&self) -> usize {
-        self.files
+        self.files.len()
+    }
+
+    /// Every indexed file, including one that declares no symbol, such as a
+    /// file that only re-exports others.
+    pub fn files(&self) -> &[PathBuf] {
+        &self.files
     }
 
     pub fn total_symbols(&self) -> usize {
@@ -561,10 +579,10 @@ impl SymbolIndex {
     /// How many files this build indexed, and how many came from the cache.
     pub fn stats(&self) -> IndexStats {
         IndexStats {
-            files: self.files,
+            files: self.files.len(),
             symbols: self.symbols.len(),
             files_cached: self.files_cached,
-            files_parsed: self.files - self.files_cached,
+            files_parsed: self.files.len() - self.files_cached,
         }
     }
 
@@ -1123,8 +1141,8 @@ fn normalize_rel_path(path: &Path) -> String {
 /// True when `file` is `query`, or when `query` is a directory that contains `file`.
 /// Both paths are repo-relative. A leading `./` on the query is ignored.
 ///
-/// One context bundle calls this for every symbol, and a snapshot compiles a
-/// bundle for every file, so it copies neither path unless one holds a `\\`.
+/// A scan calls this for every symbol, so it copies neither path unless one
+/// holds a `\\`.
 pub fn path_matches(file: &Path, query: &str) -> bool {
     let file = file.to_string_lossy();
     let file = forward_slashes(&file);
@@ -1157,6 +1175,48 @@ fn forward_slashes(path: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `has_symbol_in` searches the sorted symbols, and `symbols_in_paths`
+    /// reads them all. A bundle's coverage depends on the answer, so they have
+    /// to agree on files, folders, names that share a prefix, and spellings.
+    #[test]
+    fn the_search_for_a_path_agrees_with_the_scan() {
+        let index = SymbolIndex::from_sources(&[
+            ("src/a.rs", "pub fn a() {}\n"),
+            ("src/a/b.rs", "pub fn b() {}\n"),
+            ("src/ab/c.rs", "pub fn c() {}\n"),
+            ("src/empty.rs", "pub use a::*;\n"),
+            ("web/z.ts", "export function z() {}\n"),
+        ])
+        .unwrap();
+        let mut found = 0;
+        for path in [
+            "src",
+            "src/",
+            "./src",
+            "src/a",
+            "src/a.rs",
+            "./src/a.rs",
+            "src/a/b.rs",
+            "src/ab",
+            "src/empty.rs",
+            "src/b",
+            "src/a.r",
+            "web",
+            "web/z.ts",
+            "zz",
+            "a",
+            ".",
+            "./",
+            "",
+        ] {
+            let scan = !index.symbols_in_paths(&[path.to_string()]).is_empty();
+            assert_eq!(index.has_symbol_in(path), scan, "{path}");
+            found += usize::from(scan);
+        }
+        assert!(found >= 10, "{found}");
+        assert_eq!(index.files().len(), 5);
+    }
 
     fn index(src: &str) -> SymbolIndex {
         SymbolIndex::from_sources(&[("src/billing.rs", src)]).unwrap()

@@ -151,6 +151,41 @@ fn a_doc_in_an_unconfigured_repository_finds_its_code() {
     assert_eq!((snap.counts.errors, snap.counts.anchors_verified), (0, 1));
 }
 
+/// Nobody chose the README as a doc. A README whose frontmatter is for
+/// another tool, as on Hugging Face, must not take the whole page away.
+#[cfg(unix)]
+#[test]
+fn a_readme_that_is_not_a_ply_doc_does_not_stop_the_snapshot() {
+    let readmes: [(&str, &[u8]); 5] = [
+        ("foreign frontmatter", b"---\ntags: vision\n---\n# R\n"),
+        ("invalid YAML", b"---\ntitle: A: b\n---\n# R\n"),
+        ("not UTF-8", b"# Caf\xe9\n"),
+        ("a taken ID", b"---\nid: spec/pay\n---\n# R\n"),
+        ("a link out of the repository", b""),
+    ];
+    for (why, readme) in readmes {
+        let repo = Repo::new("odd-readme");
+        repo.write("src/a.rs", "pub fn charge() {}\n");
+        repo.write("docs/pay.md", &doc("spec/pay", "spec", "active", "Pay."));
+        let path = repo.root.join("README.md");
+        if readme.is_empty() {
+            std::os::unix::fs::symlink("/etc/hosts", &path).unwrap();
+        } else {
+            fs::write(&path, readme).unwrap();
+        }
+        let snap = snapshot_for_repo(&repo.root).unwrap_or_else(|e| panic!("{why}: {e:#}"));
+        let docs: Vec<&str> = snap.docs.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(docs, ["docs/pay.md"], "{why}");
+        assert_eq!(snap.generated.unwrap().pages.len(), 1, "{why}");
+    }
+
+    // A doc that the team keeps in a doc root still has to be readable.
+    let repo = Repo::new("odd-doc");
+    repo.write("docs/a.md", "---\ntags: vision\n---\n# A\n");
+    let err = format!("{:#}", snapshot_for_repo(&repo.root).unwrap_err());
+    assert!(err.contains("docs/a.md"), "{err}");
+}
+
 /// People publish what `ply build` writes. The comments and names in the code
 /// must not join the docs there because someone upgraded Ply.
 #[test]
@@ -177,6 +212,24 @@ fn the_fingerprint_covers_the_code_that_the_pages_show() {
     repo.write("packages/ui/a.ts", "export function shown() {}\n");
     repo.write("services/api/b.go", "package api\n");
     let before = crate::fingerprint::fingerprint(&repo.root);
+    repo.write("services/api/b.go", "package api\n\nfunc Charge() {}\n");
+    assert_ne!(before, crate::fingerprint::fingerprint(&repo.root));
+}
+
+/// A worktree inside the repository holds someone else's edits. The index
+/// doesn't read it, so a page that reloads for them shows nothing new.
+#[test]
+fn the_fingerprint_leaves_out_other_checkouts() {
+    let repo = Repo::new("fingerprint-nested");
+    repo.write("services/api/b.go", "package api\n");
+    repo.write(".claude/worktrees/w/.git", "gitdir: elsewhere\n");
+    repo.write(".claude/worktrees/w/b.go", "package api\n");
+    let before = crate::fingerprint::fingerprint(&repo.root);
+    repo.write(
+        ".claude/worktrees/w/b.go",
+        "package api\n\nfunc Charge() {}\n",
+    );
+    assert_eq!(before, crate::fingerprint::fingerprint(&repo.root));
     repo.write("services/api/b.go", "package api\n\nfunc Charge() {}\n");
     assert_ne!(before, crate::fingerprint::fingerprint(&repo.root));
 }
@@ -267,6 +320,30 @@ fn snapshot_lists_files_from_every_adapter() {
     let snap = snapshot_for_repo(&repo.root).unwrap();
     let files: Vec<&str> = snap.context.files.iter().map(|f| f.path.as_str()).collect();
     assert_eq!(files, ["src/a.rs", "src/job.rb", "src/pay.rs"]);
+}
+
+/// A file that only re-exports others declares nothing, and a doc can still
+/// govern it.
+#[test]
+fn snapshot_lists_a_linked_file_that_declares_no_symbol() {
+    let repo = context_fixture("no-symbols");
+    repo.write("src/index.ts", "export * from \"./pay\";\n");
+    repo.write(
+        "docs/exports.md",
+        &doc(
+            "spec/exports",
+            "spec",
+            "active",
+            "[[file:src/index.ts]] is the whole API.",
+        ),
+    );
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    let file = (snap.context.files.iter())
+        .find(|f| f.path == "src/index.ts")
+        .unwrap();
+    assert_eq!(file.linked_docs, 1);
+    let bundle = snap.bundle_markdown(file.bundle).unwrap();
+    assert!(bundle.contains("is the whole API."), "{bundle}");
 }
 
 /// The graph exists to show which docs constrain the same code. If anchors
