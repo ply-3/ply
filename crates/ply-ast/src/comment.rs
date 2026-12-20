@@ -25,29 +25,57 @@ const MAX_CHARS: usize = 240;
 /// How many lines of one comment are read. Only its first paragraph is used.
 const MAX_LINES: usize = 400;
 
-/// Text that starts a comment line for a tool and not for a reader.
+/// Text that starts a comment line for a tool and not for a reader. Each one
+/// is as long as its tool allows: an author's sentence can wrap anywhere, so a
+/// bare word such as `type:` can also start a line of prose.
 const DIRECTIVES: &[&str] = &[
-    "go:",
-    "+build",
-    "nolint",
-    "lint:",
-    "eslint",
-    "tslint:",
-    "prettier-",
-    "biome-",
+    "+build ",
+    "nolint:",
+    "nolint //",
+    "lint:ignore",
+    "lint:file-ignore",
+    "eslint-disable",
+    "eslint-enable",
+    "eslint-env",
+    "tslint:disable",
+    "tslint:enable",
+    "prettier-ignore",
+    "biome-ignore",
     "@ts-",
-    "istanbul",
-    "noqa",
-    "type:",
+    "istanbul ignore",
+    "noqa:",
+    "type: ignore",
     "pylint:",
     "mypy:",
     "ruff:",
     "rubocop:",
-    "frozen_string_literal",
-    "typed:",
-    "region",
-    "endregion",
+    "frozen_string_literal:",
+    "typed: true",
+    "typed: false",
+    "typed: ignore",
+    "typed: strict",
+    "typed: strong",
 ];
+
+/// Whether a tool reads the comment line `line`, and not a person.
+fn is_directive(line: &str) -> bool {
+    // `//go:noinline` has no space after its colon, and prose does.
+    let go = (line.strip_prefix("go:")).is_some_and(|rest| rest.starts_with(char::is_alphabetic));
+    // `/* eslint no-alert: 0 */` sets a rule.
+    let eslint = (line.strip_prefix("eslint "))
+        .and_then(|rest| rest.split_whitespace().next())
+        .is_some_and(|rule| rule.contains(':'));
+    go || eslint
+        || matches!(line, "nolint" | "noqa")
+        || DIRECTIVES.iter().any(|d| line.starts_with(d))
+}
+
+/// Whether `line` is an editor's folding marker, such as `// region Cards`.
+/// A Go author starts the comment on a function `region` with that word, too.
+fn is_fold(line: &str, name: &str) -> bool {
+    let word = line.split_whitespace().next().unwrap_or_default();
+    matches!(word.trim_start_matches('#'), "region" | "endregion") && word != name
+}
 
 /// The first paragraph of the comment that describes `symbol`, on one line.
 /// `lines` is the text of the symbol's file.
@@ -60,7 +88,7 @@ pub fn description(lines: &[&str], symbol: &SymbolRecord) -> Option<String> {
         Some(text) => text,
         None => above(lines, symbol.start_line, comments)?,
     };
-    first_paragraph(&text)
+    first_paragraph(&text, symbol.short_name())
 }
 
 /// The lines of the comment that ends directly above `start_line`, without
@@ -146,25 +174,28 @@ fn docstring(lines: &[&str], symbol: &SymbolRecord) -> Option<Vec<String>> {
     None
 }
 
-fn first_paragraph(comment: &[String]) -> Option<String> {
-    // A ruled line, such as `// -----`, frames the title of a section.
+fn first_paragraph(comment: &[String], name: &str) -> Option<String> {
+    let paragraph: Vec<&str> = comment
+        .iter()
+        .map(String::as_str)
+        .filter(|line| !is_directive(line))
+        .skip_while(|line| line.is_empty() || is_fold(line, name))
+        // A JSDoc tag, or a heading such as `# Errors`, ends the paragraph.
+        .take_while(|line| !line.is_empty() && !line.starts_with('@') && !line.starts_with("# "))
+        .collect();
+    // A ruled line, such as `// -----`, frames the title of a section. One in
+    // a later paragraph, as under `Parameters` in a docstring, doesn't.
     let is_rule = |text: &str| {
         text.chars().count() >= 3
             && text
                 .chars()
                 .all(|c| matches!(c, '-' | '=' | '*' | '#' | '/' | '_' | '~'))
     };
-    if comment.iter().any(|line| is_rule(line)) {
+    if paragraph.iter().any(|line| is_rule(line)) {
         return None;
     }
-    let words: Vec<&str> = comment
-        .iter()
-        .map(String::as_str)
-        .filter(|line| !DIRECTIVES.iter().any(|d| line.starts_with(d)))
-        .skip_while(|line| line.is_empty())
-        // A JSDoc tag, or a heading such as `# Errors`, ends the paragraph.
-        .take_while(|line| !line.is_empty() && !line.starts_with('@') && !line.starts_with("# "))
-        .flat_map(str::split_whitespace)
+    let words: Vec<&str> = (paragraph.iter())
+        .flat_map(|line| line.split_whitespace())
         .collect();
     let text = words.join(" ");
     (!text.is_empty()).then(|| shorten(&text))
@@ -246,6 +277,92 @@ mod tests {
         ] {
             let src = format!("package a\n\n{src}");
             assert_eq!(described("a.go", &src, "Charge"), None, "{why}: {src}");
+        }
+    }
+
+    /// NumPy and reStructuredText docstrings underline the titles of their
+    /// later sections. Only a ruler in the paragraph that is shown makes it a
+    /// title.
+    #[test]
+    fn a_ruler_in_a_later_paragraph_keeps_the_description() {
+        for ruler in ["----------", "==========", "~~~~~~~~~~"] {
+            let src = format!(
+                "def charge(card):\n    \"\"\"Charges a card.\n\n    Parameters\n    {ruler}\n    card : str\n    \"\"\"\n"
+            );
+            assert_eq!(
+                described("a.py", &src, "charge"),
+                some("Charges a card."),
+                "{ruler}"
+            );
+        }
+        let title = "# Cards\n# -----\ndef charge():\n    return 1\n";
+        assert_eq!(described("a.py", title, "charge"), None);
+    }
+
+    /// An author's line can wrap before any word, and the rest of the sentence
+    /// without that line says something else.
+    #[test]
+    fn prose_that_starts_like_a_directive_is_kept() {
+        for word in [
+            "region",
+            "endregion",
+            "type:",
+            "typed:",
+            "go:",
+            "lint:",
+            "nolint",
+            "noqa",
+            "eslint",
+            "istanbul",
+            "frozen_string_literal",
+        ] {
+            let src = format!(
+                "package a\n\n// Charge finds the nearest\n// {word} of the card.\nfunc Charge() {{}}\n"
+            );
+            assert_eq!(
+                described("a.go", &src, "Charge"),
+                Some(format!("Charge finds the nearest {word} of the card.")),
+            );
+        }
+        let named = "package a\n\n// region returns the card's region.\nfunc region() {}\n";
+        assert_eq!(
+            described("a.go", named, "region"),
+            some("region returns the card's region.")
+        );
+    }
+
+    #[test]
+    fn a_line_for_a_tool_is_left_out_of_the_description() {
+        for line in [
+            "//go:noinline",
+            "//nolint",
+            "//nolint:errcheck",
+            "//nolint // the caller checks",
+            "//lint:ignore U1000 used by a plugin",
+            "// eslint-disable-next-line no-alert",
+            "/* eslint no-alert: 0 */",
+            "// prettier-ignore",
+            "// istanbul ignore next",
+        ] {
+            let alone = format!("{line}\nfunction charge() {{}}\n");
+            assert_eq!(described("a.js", &alone, "charge"), None, "{line}");
+            if line.starts_with("//") {
+                let below = format!("// Charges a card.\n{alone}");
+                assert_eq!(
+                    described("a.js", &below, "charge"),
+                    some("Charges a card."),
+                    "{line}"
+                );
+            }
+        }
+        for line in [
+            "# type: ignore",
+            "# noqa: E501",
+            "# typed: strict",
+            "# region Cards",
+        ] {
+            let src = format!("{line}\ndef charge():\n    return 1\n");
+            assert_eq!(described("a.py", &src, "charge"), None, "{line}");
         }
     }
 

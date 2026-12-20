@@ -2,10 +2,12 @@
 
 This file lists the changes that people who run Ply notice. A release's tag is `v` and the version. Until version 1.0, a minor version can change commands, settings, and file formats.
 
-## Unreleased
+## 0.2.0 (2026-12-19)
 
+- **The repository is `ply-3/ply`**: if a workflow has `uses: innerply/ply@v0.1.1`, change it to `uses: ply-3/ply@v0.2.0`. GitHub Actions doesn't follow a renamed owner. Releases from this one on are signed under `ply-3/ply`. To verify an earlier archive, see "Install" in the README.
+- **`ply` shows an overview**: without a command, `ply` shows which docs you can search, which have working code links, and which lack one, and it suggests a search. It writes nothing and needs no setup. In 0.1.1, it printed the usage text and exited with code 2. `ply init` shows the same overview after it writes `ply.toml`, and `ply overview --json` lists every searchable doc.
 - **Code pages in `ply ui`**: the **Code** view has a page for each folder that holds code, and one for your SQL tables and Protocol Buffers messages. Ply writes them from the code and the comments above it, with no model and no setup. `ply build` leaves them out unless you pass `--code-pages`, because they hold names and comments from your code.
-- **`ply ui` and `ply build` without `ply.toml`**: they read the code roots that `ply init` would write, and the `README.md` at the repository root. Before, a Go service with its code in `internal/` showed none of it. `ply check` works as before.
+- **`ply ui` and `ply build` without `ply.toml`**: they read the code roots that `ply init` would write, and the `README.md` at the repository root if Ply can read it as a doc. Before, a Go service with its code in `internal/` showed none of it. `ply check` works as before.
 - **More in the snapshot**: `snapshot.js`, which `ply build` writes, gains each doc's Markdown source and the bundle that `ply context` gives for each source file, with the file's path. If you publish that directory, check that the paths can be public.
 - **Search existing docs** with `ply search "session token"`. It finds matching sections without anchors or mappings. Use `--json` or the `ply_search` MCP tool for the same paginated results.
 - **`ply mcp` is a server**: `ply mcp` runs a read-only Model Context Protocol (MCP) server over standard input and output. A coding agent's client starts it and calls four tools, `ply_context`, `ply_search`, `ply_check`, and `ply_diff`. The server answers MCP revision `2026-07-28` and the `initialize` handshake of revisions `2025-11-25` and `2025-06-18`. In 0.1.1, `ply mcp` without `--manifest` failed. To set it up, see "Use the MCP server" in the README.
@@ -20,6 +22,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 - **PostgreSQL `EXCLUDE` constraints**: the elements of a constraint such as `EXCLUDE USING gist (room WITH =, during WITH &&)` aren't columns. In 0.1.1, Ply listed a column named `EXCLUDE`, and it hashed the element `during WITH` as part of the column `during`.
 - **SQL tables that Ply read only in part**: a table's signature covers the whole `CREATE TABLE` statement. In 0.1.1, if the grammar couldn't parse an item in the table, such as an `EXCLUDE` constraint or the type `geometry(Point, 4326)`, Ply could stop reading at that item. A change to a later column was then no drift at all. Now it's drift on the table. Most of those later columns still aren't symbols, so anchor the table.
 - **Upgrade SQL anchors**: the two preceding changes raise the hash rules for SQL to `sql-3`. After you upgrade, `ply check` reports `W_UNCLASSIFIED_DRIFT` on an anchor to a table that 0.1.1 read only in part, and on an anchor to a column that a constraint names. The warning fails `--strict`, although the code didn't change. Review the table, because 0.1.1 might have missed a change to it, and then run `ply ack`. An anchor to a false column, such as `[[table:room_bookings.EXCLUDE]]`, is broken, so delete it. Other SQL anchors pass.
+
+The lock format and the hash rules are the same as in 0.1.1, so you don't need to run `ply ack` after you upgrade.
 
 ## 0.1.1 (2026-12-16)
 

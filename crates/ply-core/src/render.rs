@@ -1107,6 +1107,7 @@ pub fn write_rendered(root: &Path, render: &RepoRender) -> Result<Vec<PathBuf>> 
 }
 
 mod views;
+pub(crate) use views::{schema_member_kind, schema_table};
 
 #[cfg(test)]
 mod tests;

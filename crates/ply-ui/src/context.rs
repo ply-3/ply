@@ -93,8 +93,8 @@ impl Snapshot {
 }
 
 pub(crate) fn context_view(inputs: &Inputs<'_>, docs: &[DocView]) -> ContextView {
-    let files: BTreeSet<String> = (inputs.page_syms.symbols().iter())
-        .map(|s| s.file.to_string_lossy().replace('\\', "/"))
+    let files: BTreeSet<String> = (inputs.page_syms.files().iter())
+        .map(|file| file.to_string_lossy().replace('\\', "/"))
         .collect();
     let doc_at: HashMap<&str, usize> = (docs.iter().enumerate())
         .map(|(at, doc)| (doc.id.as_str(), at))
