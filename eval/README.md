@@ -7,6 +7,8 @@ This folder runs the agent context eval that `docs/specs/eval-agent-context.md` 
 
 The harness is a workspace tool. It isn't part of the `ply` binary, and CI doesn't run it, because each run calls a paid model.
 
+A separate pilot measures an agent that has `rg` with and without `ply search`. Its harness, and the rows of the Codex run of 2026-12-18, are in [search-pilot](search-pilot/README.md).
+
 ## Check the harness without a model
 
 To check every part of the harness without calling a model, run:
