@@ -1,0 +1,9 @@
+-- One booking for each room at a time.
+CREATE TABLE room_bookings (
+  id bigint PRIMARY KEY,
+  room int NOT NULL,
+  starts_at timestamptz NOT NULL,
+  ends_at timestamptz NOT NULL,
+  cancelled boolean NOT NULL DEFAULT false,
+  EXCLUDE USING gist (room WITH =, tstzrange(starts_at, ends_at) WITH &&)
+);

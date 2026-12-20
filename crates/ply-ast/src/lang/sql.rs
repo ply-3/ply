@@ -55,7 +55,7 @@ impl Language for Sql {
     }
 
     fn hash_rules(&self) -> u32 {
-        1
+        2
     }
 
     fn extensions(&self) -> &'static [&'static str] {
@@ -301,9 +301,13 @@ fn table<'t>(
     };
     let mut table_scope = scope.to_vec();
     table_scope.extend(name);
-    for member in named_children(columns) {
+    let mut depth = 0;
+    for member in children(columns) {
         match member.kind() {
-            "column_definition" => member_symbol(member, "column", cx, &table_scope, pending),
+            // Deeper than the list's own `(`, it's an element of a constraint.
+            "column_definition" if depth <= 1 && is_column(member, cx) => {
+                member_symbol(member, "column", cx, &table_scope, pending);
+            }
             "constraints" => {
                 for constraint in named_children(member)
                     .into_iter()
@@ -314,6 +318,38 @@ fn table<'t>(
             }
             _ => {}
         }
+        depth += opened_parentheses(member);
+    }
+}
+
+/// False for the words of a table constraint that error recovery reads as a
+/// column.
+///
+/// The grammar can't parse `EXCLUDE USING gist (room WITH =, during WITH &&)`.
+/// Recovery reads `EXCLUDE USING` and `during WITH` as columns of the types
+/// `USING` and `WITH`. Both are reserved words, so a type has one of these
+/// names only in quotes. Without an index method, recovery reads
+/// `EXCLUDE (room` as a column with an error after its name. No column has a
+/// `(` after its name.
+fn is_column(node: Node<'_>, cx: &Collector<'_>) -> bool {
+    let reserved = node.child_by_field_name("custom_type").is_some_and(|t| {
+        let name = cx.text(t);
+        name.eq_ignore_ascii_case("using") || name.eq_ignore_ascii_case("with")
+    });
+    let called = children(node)
+        .into_iter()
+        .filter(|c| !is_comment(*c))
+        .nth(1)
+        .is_some_and(|c| c.is_error() && cx.text(c).starts_with('('));
+    !reserved && !called
+}
+
+/// How many more parentheses `node` opens than it closes.
+fn opened_parentheses(node: Node<'_>) -> i32 {
+    match node.kind() {
+        "(" => 1,
+        ")" => -1,
+        _ => children(node).into_iter().map(opened_parentheses).sum(),
     }
 }
 
@@ -869,6 +905,87 @@ create or replace function add_fee(amount NUMERIC) returns NUMERIC language SQL 
         assert!(joins_statements(operators, "create_procedure"));
         let idx = index(operators);
         assert_eq!(idx.resolve("OPERATOR"), Resolution::Missing);
+    }
+
+    /// The grammar can't parse an `EXCLUDE` constraint, and error recovery
+    /// reads its words and its elements as columns. A column that isn't in the
+    /// table must not be a symbol. An element that names a real column must not
+    /// reach that column's hash, or adding the column to a constraint drifts
+    /// it. The real columns before the constraint must still be symbols.
+    #[test]
+    fn sql_exclusion_constraint_elements_are_not_columns() {
+        let columns = "id bigint PRIMARY KEY,\n  room int NOT NULL,\n  during tstzrange,\n  starts_at timestamptz,\n  price numeric(10, 2) DEFAULT 0,\n  ends_at timestamptz";
+        let table = |members: &str| format!("CREATE TABLE room_bookings (\n  {members}\n);\n");
+        let symbols = |src: &str| -> Vec<(String, String)> {
+            index(src)
+                .symbols()
+                .iter()
+                .filter(|s| s.fqn != "room_bookings")
+                .map(|s| (s.fqn.clone(), s.sig_hash.clone()))
+                .collect()
+        };
+        let without = table(columns);
+        assert!(index(&without).files_with_syntax_errors().is_empty());
+        let real = symbols(&without);
+        assert_eq!(real.len(), 6);
+
+        let constraints = [
+            "EXCLUDE USING gist (room WITH =, during WITH &&)",
+            "exclude using gist (room with =, during with &&) where (price > 0)",
+            // The elements of these aren't all a name before `WITH`.
+            "EXCLUDE USING gist (room WITH =, tstzrange(starts_at, ends_at) WITH &&)",
+            "EXCLUDE USING gist (during WITH &&, room gist_int4_ops WITH =)",
+            // Without an index method, and with a name.
+            "EXCLUDE (room WITH =)",
+            "CONSTRAINT no_overlap EXCLUDE USING gist (during WITH &&, room WITH =)",
+        ];
+        for constraint in constraints {
+            let last = table(&format!("{columns},\n  {constraint}"));
+            assert!(
+                !index(&last).files_with_syntax_errors().is_empty(),
+                "{constraint}: the grammar parses it, so this test needs another one"
+            );
+            assert_eq!(symbols(&last), real, "{constraint}");
+
+            // Recovery ends the column list at the constraint's `)`, so the
+            // columns after it are lost. None is invented.
+            let middle = table(&format!("{columns},\n  {constraint},\n  note text"));
+            assert_eq!(symbols(&middle), real, "{constraint}, then a column");
+        }
+
+        // With two constraints, recovery can start the column list at the
+        // second one's `(`, and all the real columns are lost.
+        let three = "id bigint PRIMARY KEY,\n  room int NOT NULL,\n  during tstzrange NOT NULL";
+        let two = "EXCLUDE USING gist (room WITH =, during WITH &&), EXCLUDE USING gist (id WITH =, during WITH &&)";
+        assert_eq!(symbols(&table(&format!("{three},\n  {two}"))), []);
+
+        // The constraint is part of the table's contract.
+        let signature = |operator: &str| {
+            let constraint = format!("EXCLUDE USING gist (room WITH {operator}, during WITH &&)");
+            hashes(
+                &table(&format!("{columns},\n  {constraint}")),
+                "room_bookings",
+            )
+            .0
+        };
+        assert_ne!(signature("="), signature("<>"));
+    }
+
+    /// `exclude` is a column name that PostgreSQL accepts, and a quoted
+    /// `"using"` or `"with"` is a type name that it accepts. The rule for
+    /// `EXCLUDE` constraints must not drop a column that uses one.
+    #[test]
+    fn sql_columns_that_look_like_an_exclusion_constraint_are_kept() {
+        let src = "CREATE TABLE rules (\n  exclude boolean,\n  \"EXCLUDE\" text,\n  a \"using\",\n  b \"WITH\",\n  price numeric(10, 2) CHECK ((price) > (0)),\n  c text\n);\n";
+        let idx = index(src);
+        assert!(idx.files_with_syntax_errors().is_empty());
+        let columns: Vec<&str> = idx
+            .symbols()
+            .iter()
+            .filter(|s| s.kind == "column")
+            .map(|s| s.fqn.trim_start_matches("rules::"))
+            .collect();
+        assert_eq!(columns, ["exclude", "EXCLUDE", "a", "b", "price", "c"]);
     }
 
     /// For each token of `src`, in order, whether it is inside an `ERROR`.

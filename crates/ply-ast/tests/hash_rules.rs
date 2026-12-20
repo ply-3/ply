@@ -3,8 +3,9 @@
 //! Each lock record names the rules that wrote its hashes, for example
 //! `rust-1`. That name is worth something only if two builds that both say
 //! `rust-1` compute the same names and hashes. `tests/hash_rules/` holds one
-//! source file for each language, and `hashes.txt` records what the declared
-//! version makes of it.
+//! source file for each language, and one for each kind of syntax error that an
+//! adapter corrects. `hashes.txt` records what the declared version makes of
+//! them.
 
 use std::collections::HashMap;
 use std::fmt::Write as _;
@@ -29,6 +30,12 @@ const PATHS: &[(&str, &str)] = &[
     ("sql", "db/schema.sql"),
 ];
 
+/// The fixtures that hold syntax their grammar can't parse, where the names and
+/// hashes depend on how the adapter corrects the error: the language, the file,
+/// and the path that it is indexed at. They are apart from [`PATHS`] because
+/// the other tests edit a fixture and skip the edits that don't parse.
+const ERROR_FIXTURES: &[(&str, &str, &str)] = &[("sql", "sql_exclude", "db/bookings.sql")];
+
 fn fixture_dir() -> &'static Path {
     Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/tests/hash_rules"))
 }
@@ -37,17 +44,22 @@ fn fixture_dir() -> &'static Path {
 /// and the hashes of the signature, the body, and the source text.
 fn current_hashes() -> Result<String> {
     let mut out = String::new();
-    for (name, path) in PATHS {
+    let parsed = PATHS.iter().map(|(name, path)| (*name, *name, *path, true));
+    let errors = ERROR_FIXTURES
+        .iter()
+        .map(|(name, file, path)| (*name, *file, *path, false));
+    for (name, file, path, parses) in parsed.chain(errors) {
         let language = by_name(name).context("no adapter")?;
-        let src = fs::read_to_string(fixture_dir().join(format!("{name}.txt")))?;
+        let src = fs::read_to_string(fixture_dir().join(format!("{file}.txt")))?;
         let index = SymbolIndex::index_single_source(fixture_dir(), Path::new(path), &src)?;
-        assert!(
+        assert_eq!(
             index.files_with_syntax_errors().is_empty(),
-            "{name}: the fixture doesn't parse"
+            parses,
+            "{file}: whether the fixture parses has changed"
         );
         assert!(
             index.total_symbols() > 5,
-            "{name}: the fixture has too few symbols"
+            "{file}: the fixture has too few symbols"
         );
         for symbol in index.symbols() {
             let _ = writeln!(
