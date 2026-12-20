@@ -324,14 +324,22 @@ pub struct Inputs<'a> {
 /// Reads the repository at `root` the way `ply check` does and builds its
 /// snapshot. With no `ply.toml`, it reads the code roots that `ply init` would
 /// write, so that a repository shows its code before anyone configures Ply.
+/// The root `README.md` is a doc there only if Ply can read it as one: nobody
+/// chose it as a doc, so its frontmatter can be for another tool.
 ///
 /// # Errors
 ///
 /// Returns an error when the configuration, a doc, or the lock cannot be read,
 /// as `ply check` does.
 pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
-    let cfg = PlyConfig::load_or_init(root)?;
-    let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
+    let mut cfg = PlyConfig::load_or_init(root)?;
+    let kg = match KnowledgeGraph::build_from_repo(root, &cfg) {
+        Err(_) if !root.join("ply.toml").exists() => {
+            cfg.project.docs.retain(|doc| doc != "README.md");
+            KnowledgeGraph::build_from_repo(root, &cfg)?
+        }
+        built => built?,
+    };
     let syms = SymbolIndex::build_from_repo(root, &cfg.project.code)?;
     let page_roots = cfg.page_roots();
     let wider = if page_roots == cfg.project.code {

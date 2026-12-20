@@ -151,6 +151,41 @@ fn a_doc_in_an_unconfigured_repository_finds_its_code() {
     assert_eq!((snap.counts.errors, snap.counts.anchors_verified), (0, 1));
 }
 
+/// Nobody chose the README as a doc. A README whose frontmatter is for
+/// another tool, as on Hugging Face, must not take the whole page away.
+#[cfg(unix)]
+#[test]
+fn a_readme_that_is_not_a_ply_doc_does_not_stop_the_snapshot() {
+    let readmes: [(&str, &[u8]); 5] = [
+        ("foreign frontmatter", b"---\ntags: vision\n---\n# R\n"),
+        ("invalid YAML", b"---\ntitle: A: b\n---\n# R\n"),
+        ("not UTF-8", b"# Caf\xe9\n"),
+        ("a taken ID", b"---\nid: spec/pay\n---\n# R\n"),
+        ("a link out of the repository", b""),
+    ];
+    for (why, readme) in readmes {
+        let repo = Repo::new("odd-readme");
+        repo.write("src/a.rs", "pub fn charge() {}\n");
+        repo.write("docs/pay.md", &doc("spec/pay", "spec", "active", "Pay."));
+        let path = repo.root.join("README.md");
+        if readme.is_empty() {
+            std::os::unix::fs::symlink("/etc/hosts", &path).unwrap();
+        } else {
+            fs::write(&path, readme).unwrap();
+        }
+        let snap = snapshot_for_repo(&repo.root).unwrap_or_else(|e| panic!("{why}: {e:#}"));
+        let docs: Vec<&str> = snap.docs.iter().map(|d| d.path.as_str()).collect();
+        assert_eq!(docs, ["docs/pay.md"], "{why}");
+        assert_eq!(snap.generated.unwrap().pages.len(), 1, "{why}");
+    }
+
+    // A doc that the team keeps in a doc root still has to be readable.
+    let repo = Repo::new("odd-doc");
+    repo.write("docs/a.md", "---\ntags: vision\n---\n# A\n");
+    let err = format!("{:#}", snapshot_for_repo(&repo.root).unwrap_err());
+    assert!(err.contains("docs/a.md"), "{err}");
+}
+
 /// People publish what `ply build` writes. The comments and names in the code
 /// must not join the docs there because someone upgraded Ply.
 #[test]
