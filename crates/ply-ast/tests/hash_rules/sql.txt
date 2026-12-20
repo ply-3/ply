@@ -19,3 +19,17 @@ END;
 $$ LANGUAGE plpgsql;
 
 CREATE TYPE billing.kind AS ENUM ('paid', 'due');
+
+-- The grammar makes no node for some of the strings and numbers here.
+CREATE TABLE billing.plans (
+  id INT PRIMARY KEY,
+  balance INT NOT NULL DEFAULT -5,
+  starts_on DATE DEFAULT DATE '2030-01-01',
+  code CHARACTER VARYING(20)
+) ENGINE='InnoDB' COMMENT='The plans';
+
+CREATE VIEW billing.overdue AS
+  SELECT id FROM billing.invoices WHERE due < now() - interval '30 days';
+
+CREATE FUNCTION billing.grace(days integer) RETURNS interval
+  LANGUAGE sql COST 50 ROWS 10 AS $$ SELECT days * interval '1 day' $$;
