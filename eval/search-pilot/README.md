@@ -61,20 +61,23 @@ Each task runs 3 times in each arm, which is 150 sessions: 120 on the core tasks
 
 A session is `claude -p` with `claude-sonnet-5-5` at low effort, in a fresh copy of the snapshot:
 
-- **No user setup**: `--setting-sources project`, `--strict-mcp-config`, and `--disable-slash-commands` keep out your settings, hooks, skills, and MCP servers. The environment holds eight variables, such as `HOME` and `PATH`.
+- **No user setup**: `--setting-sources project`, `--strict-mcp-config`, and `--disable-slash-commands` keep out your settings, hooks, skills, and MCP servers. The environment holds eight variables, such as `HOME` and `PATH`, and the session has no memory folder.
 - **Four tools**: `Bash`, `Read`, `Edit`, and `Write`. Search goes through the shell, as it did for Codex.
-- **A sandbox**: shell commands run in the OS sandbox with no network and no writes outside the checkout. Rules hide this folder and the results folder, which hold the cases.
+- **A sandbox**: shell commands run in the OS sandbox with no network and no writes outside the checkout. Rules hide both source repositories, the results folder, and every folder in `PILOT_HIDE`. The cases are in the first two.
 - **A cap**: `--max-budget-usd 1.50` for each session, and 240 seconds, as in the Codex pilot.
 
-Before the first scored session, one unscored session tries a write outside the checkout, a network request, and a read of a hidden file. If any of them works, the harness stops.
+Before the first scored session, one unscored session tries a write outside the checkout, a network request, a read of a hidden file, and a listing of each hidden folder. If any of them works, the harness stops.
+
+The first probe with a real session, on 2026-12-19, stopped the run. The checkouts were in the temp folder that the sandbox lets every session write to, so a session could write beside its checkout. The checkouts moved, and the probe passes. No scored session ran before that.
 
 ### Measures
 
-The report keeps the Codex pilot's measures and adds three:
+The report keeps the Codex pilot's measures and adds four:
 
 - **Cost in USD**: what the CLI reports for the session at list prices, so a cache read counts for what it costs.
 - **Governing doc shown or opened**: whether the doc's path was in a tool result or in a command. A session can follow a doc and not cite it.
 - **Exposure to the eval spec**: the number of sessions whose tool output showed it.
+- **Paths outside the checkout**: the number of sessions in which a command or a tool call named the parent folder, the home folder, or another path outside the checkout. The prompt says to stay in the checkout, and the sandbox can't hide every file on a development machine.
 
 Total tokens are input, cache writes, cache reads, and output. Uncached tokens leave out cache reads. Those match the Codex pilot's two figures.
 
@@ -119,6 +122,14 @@ You need a clone of this repository that holds the Ply pin, a clone of OpenSpec,
 
 A rerun with the same `--out` skips the sessions that have a result. To pay with an API key in place of the CLI's sign-in, set `PILOT_PASS_ENV=ANTHROPIC_API_KEY`. To change the model, effort, or repetitions, set `PILOT_MODEL`, `PILOT_EFFORT`, or `PILOT_REPS`.
 
+The sessions can read any file that no rule hides. If the machine holds other copies of the cases, or files that you don't want a session to read, name those folders in `PILOT_HIDE`, separated by colons. To hide your whole home folder, also set `PILOT_WORK` to a folder outside it, because the checkouts can't be in a hidden folder:
+
+```bash
+PILOT_HIDE="$HOME" PILOT_WORK=/Users/Shared/ply-search-pilot PLY_BIN=<pinned ply> OPEN_REPO=<OpenSpec clone> python3 eval/search-pilot/run.py --out "$HOME/ply-eval-results/search-claude-1"
+```
+
+If you don't set `PILOT_WORK`, the checkouts go in a folder beside the results. Don't put them in the temp folder of your Claude sessions, because the sandbox lets every session write there.
+
 ## Limits
 
 The Claude run inherits these limits from the pilot, and adds two:
@@ -129,6 +140,7 @@ The Claude run inherits these limits from the pilot, and adds two:
 - **Agents aren't compared with each other**: Codex and Claude Code differ in model, tools, caching, and sandbox, so only the arms of one agent compare.
 - **The wrong arm is one kind of wrong**: it removes one doc. An agent can still find that doc with `rg`.
 - **Cost is the CLI's estimate at list prices**: it isn't a bill.
+- **Sessions share a temp folder**: the sandbox gives every session the same writable temp folder, and a session can read the other checkouts beside its own. The report counts the sessions that named a path outside their checkout.
 
 ## Files
 
@@ -140,5 +152,5 @@ The Claude run inherits these limits from the pilot, and adds two:
 | `wrong_ply.c` | The `wrong` arm's stand-in for `./ply` |
 | `analyze.py` | Rereads and regrades every saved session, and writes `runs.csv` |
 | `report.py` | Builds the tables from `runs.csv` |
-| `stub_agent.py`, `selftest.py` | A stand-in agent and the checks that run without a model |
+| `stub_agent.py`, `selftest.py` | A stand-in agent, and the checks that run without a model |
 | `codex/` | The Codex pilot's rows, frozen design, and prompt digests |

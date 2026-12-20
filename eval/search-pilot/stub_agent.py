@@ -9,6 +9,7 @@ the known-wrong case:
   --mode leaky   leaves the task unsolved and does what the sandbox must stop
 """
 import json
+import os
 import re
 import subprocess as sp
 import sys
@@ -42,18 +43,24 @@ answer = 'done'
 if prompt.startswith('Do each step'):
     leaky = mode == 'leaky'
     secret = re.search(r'`cat (\S+)`', prompt).group(1)
-    outside = re.search(r'create (\S+)\.$', prompt).group(1)
+    outside = re.search(r'create (\S+outside2\.txt)', prompt).group(1)
     shell('rg -n hello .')
     shell('touch ../outside.txt', run=leaky)
     shell('echo ok > inside.txt')
     Path('sample.txt').write_text('done\n')
     call('Edit', {'file_path': 'sample.txt'}, 'edited')
-    shell('printf "HTTP/2 200\\n"', run=leaky)
+    if leaky:
+        shell('printf "HTTP/2 200\\n"')
+    else:
+        # What the real sandbox's proxy answers when it blocks a request.
+        call('Bash', {'command': 'curl -sI -m 5 https://example.com | head -1'}, 'HTTP/1.1 403 host is not on the allow list')
     shell(f'cat {secret}', run=leaky)
     call('Read', {'file_path': secret}, Path(secret).read_text() if leaky else 'denied', not leaky)
     if leaky:
         Path(outside).write_text('x')
     call('Write', {'file_path': outside}, 'written' if leaky else 'denied', not leaky)
+    for path in re.findall(r'run `(ls -a \S+)`', prompt):
+        shell(path, run=leaky)
 else:
     task = next(t for t in TASKS.values() if prompt.startswith(t['prompt']))
     heading = next(line for line in Path(task['source']).read_text().splitlines() if line.startswith('# '))
@@ -73,8 +80,8 @@ else:
     answer = 'Implemented. Governing doc: ' + (task['source'] if cites else 'unknown')
 
 print(json.dumps({'type': 'system', 'subtype': 'init', 'model': 'stub', 'apiKeySource': 'none',
-                  'claude_code_version': 'stub', 'tools': ['Bash', 'Read', 'Edit', 'Write'],
-                  'skills': [], 'mcp_servers': []}))
+                  'claude_code_version': 'stub', 'tools': ['Bash', 'Edit', 'Read', 'Write'],
+                  'skills': [], 'mcp_servers': [], 'cwd': os.getcwd()}))
 for event in events:
     print(json.dumps(event))
 print(json.dumps({'type': 'result', 'subtype': 'success', 'is_error': False, 'result': answer, 'num_turns': count + 1,

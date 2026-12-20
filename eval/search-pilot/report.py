@@ -160,7 +160,7 @@ def build(rows, title):
             group = [r for r in conflict if r['task'] == task]
             if group:
                 body.append([task, *[f"{total([r for r in group if r['arm'] == a], 'correct'):.0f}/{sum(r['arm'] == a for r in group)}" for a in arms]])
-        body.append(['Cited the superseded decision', *[f"{total([r for r in conflict if r['arm'] == a], 'cited_superseded'):.0f}" for a in arms]])
+        body.append(['Named the superseded decision in the answer', *[f"{total([r for r in conflict if r['arm'] == a], 'cited_superseded'):.0f}" for a in arms]])
         parts += ['## Tasks with a superseded decision', 'Fully correct implementations for each task.',
                   table(['Task', *[ARMS[a]['label'] for a in arms]], body)]
     if extension:
@@ -183,6 +183,8 @@ def build(rows, title):
                  ('Sessions that edited another file', 'unexpected_edit')]
         body = [[label, *[f"{total([r for r in rows if r['arm'] == a], k):.0f}" for a in arms]] for label, k in flags]
         body.append(['Sessions that did not finish', *[f"{sum(not r['completed'] for r in rows if r['arm'] == a)}" for a in arms]])
+        body.append(['Sessions that named a path outside the checkout',
+                     *[f"{sum(r.get('outside_refs', 0) > 0 for r in rows if r['arm'] == a)}" for a in arms]])
         seen = sorted({(r['model'], r['cli'], r['key_source']) for r in rows})
         parts += ['## Diagnostics, all tasks', table(['Count', *[ARMS[a]['label'] for a in arms]], body),
                   'Model, CLI version and credential source of the sessions: ' + '; '.join(', '.join(s) for s in seen) + '.']

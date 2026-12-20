@@ -17,7 +17,7 @@ from design import ARMS, CORE, FIXTURES, HERE, TASKS, digest, instructions
 FIELDS = ['task', 'repo', 'set', 'rep', 'arm', 'completed', 'seconds', 'api_seconds', 'turns',
           'input_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens', 'output_tokens',
           'gross', 'uncached', 'cost_usd', 'ordinary', 'policy', 'base_ok', 'adherent', 'correct',
-          'cited', 'cited_superseded', 'source_seen', 'source_opened', 'eval_spec_seen',
+          'cited', 'cited_superseded', 'source_seen', 'source_opened', 'eval_spec_seen', 'outside_refs',
           'rg_commands', 'search_commands', 'context_commands', 'node_commands', 'shell_commands',
           'read_calls', 'tool_calls', 'denials', 'unexpected_edit', 'failed_cases', 'key_source', 'model', 'cli']
 

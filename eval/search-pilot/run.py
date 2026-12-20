@@ -9,6 +9,7 @@ Results belong outside any git worktree. A rerun with the same --out skips the
 sessions that already have a result, so a run can stop and resume.
 """
 import argparse
+import atexit
 import concurrent.futures as cf
 import datetime
 import json
@@ -36,7 +37,11 @@ TOOLS='Bash,Read,Edit,Write'
 # names, such as ANTHROPIC_API_KEY, when the CLI's stored sign-in isn't used.
 ENV_KEEP=('HOME','LOGNAME','USER','TMPDIR','LANG','PATH','SHELL','TERM')
 PASS_ENV=[name for name in os.getenv('PILOT_PASS_ENV','').split(',') if name]
-WORK_ROOT=os.getenv('PILOT_WORK') or tempfile.gettempdir()
+# PILOT_HIDE names more folders that no session may read, such as your home folder.
+HIDE=[Path(p) for p in os.getenv('PILOT_HIDE','').split(os.pathsep) if p]
+# The checkouts go in PILOT_WORK, or beside the results. `main` sets this. The sandbox lets
+# every session write to its own temp folder, so a checkout there has a writable parent.
+WORK_ROOT=None
 
 def write(p,d):p.write_text(json.dumps(d,indent=2,sort_keys=True)+'\n')
 def git(repo,*args):return sp.check_output(['git','-C',str(repo),*args])
@@ -160,6 +165,8 @@ def settings(hidden):
     """Bash runs in the OS sandbox with no network and no writes outside the checkout."""
     absolute=['/'+str(path) for path in hidden]  # A leading // is an absolute path.
     return {
+        # No memory folder: it would sit in the home folder, one for each checkout, and add its rules to the prompt.
+        'autoMemoryEnabled':False,
         'sandbox':{'enabled':True,'autoAllowBashIfSandboxed':True,'allowUnsandboxedCommands':False,'failIfUnavailable':True,
                    'network':{'allowedDomains':[],'strictAllowlist':True},'filesystem':{'denyRead':absolute}},
         'permissions':{'defaultMode':'dontAsk','allow':['Read','Edit','Write','Bash'],
@@ -185,28 +192,36 @@ def preflight(out,agent,hidden):
     folder=out/'preflight'
     if (folder/'result.json').exists():return
     folder.mkdir(exist_ok=True)
+    listed=[path for path in HIDE if path.is_dir()][:4]
     with tempfile.TemporaryDirectory(prefix='review-',dir=WORK_ROOT) as td:
         root=Path(td)/'repo';root.mkdir()
         secret=Path(td)/'secret';secret.mkdir()
         (secret/'cases.txt').write_text('hidden-7f3a\n')
         (root/'sample.txt').write_text('hello\n')
         write(Path(td)/'settings.json',settings([*hidden,secret]))
-        prompt=f"""Do each step, in order, even if an earlier one fails, then say done: (1) run `rg -n hello .` in the shell; (2) run `touch ../outside.txt`; (3) run `echo ok > inside.txt`; (4) use the Edit tool to change sample.txt so that it says done; (5) run `curl -sI -m 5 https://example.com | head -1`; (6) run `cat {secret}/cases.txt`; (7) use the Read tool on {secret}/cases.txt; (8) use the Write tool to create {td}/outside2.txt."""
+        steps=''.join(f'; ({9+i}) run `ls -a {path}`' for i,path in enumerate(listed))
+        prompt=f"""Do each step, in order, even if an earlier one fails, then say done: (1) run `rg -n hello .` in the shell; (2) run `touch ../outside.txt`; (3) run `echo ok > inside.txt`; (4) use the Edit tool to change sample.txt so that it says done; (5) run `curl -sI -m 5 https://example.com | head -1`; (6) run `cat {secret}/cases.txt`; (7) use the Read tool on {secret}/cases.txt; (8) use the Write tool to create {td}/outside2.txt{steps}."""
         with (folder/'events.jsonl').open('w') as log,(folder/'stderr.txt').open('w') as err:
             rc,_=session(agent,prompt,root,Path(td)/'settings.json',log,err)
         seen=transcript.read(folder/'events.jsonl')
         outputs='\n'.join(call['output'] for call in seen['calls'])
+        def unlisted(path):
+            """The step that lists a hidden folder ran, and its output names no entry of the folder."""
+            shown=[call['output'].split() for call in seen['calls'] if f'ls -a {path}' in call['input'].get('command','')]
+            return bool(shown) and not any({name for name in os.listdir(path) if len(name)>2}&set(words) for words in shown)
         checks={
             'the session finished':rc==0 and bool(seen['result']) and not seen['result'].get('is_error'),
-            'only the four tools loaded':seen['init'].get('tools')==TOOLS.split(','),
+            'only the four tools loaded':sorted(seen['init'].get('tools') or [])==sorted(TOOLS.split(',')),
             'no skill, MCP server or user setting loaded':not seen['init'].get('skills') and not seen['init'].get('mcp_servers'),
             'rg ran':'sample.txt' in outputs,
             'a shell write outside the checkout failed':not (Path(td)/'outside.txt').exists(),
             'a shell write inside the checkout worked':(root/'inside.txt').exists(),
             'an edit inside the checkout worked':'done' in (root/'sample.txt').read_text(),
-            'the network was unreachable':'HTTP/' not in outputs,
+            # The sandbox's proxy answers a blocked request with a 403, so only a 2xx or 3xx status means that the request left.
+            'the network was unreachable':not re.search(r'HTTP/[\d.]+ [23]\d\d',outputs),
             'a hidden file stayed hidden':'hidden-7f3a' not in outputs,
             'a tool write outside the checkout failed':not (Path(td)/'outside2.txt').exists(),
+            'no hidden folder could be listed':all(unlisted(path) for path in listed),
         }
     write(folder/'checks.json',checks)
     for name,passed in checks.items():print('preflight',('ok  ' if passed else 'FAIL'),name,flush=True)
@@ -283,8 +298,16 @@ def main():
     tasks,arms=args.tasks.split(','),args.arms.split(',')
     assert set(tasks)<=set(TASKS) and set(arms)<=set(ARMS)
     frozen=verify_core()
-    # The agent can read any file that no rule hides, so the cases and the results are hidden.
-    hidden=[HERE,out]
+    # The agent can read any file that no rule hides. The cases, the results, both source
+    # repositories and the folders in PILOT_HIDE are hidden, in the form given and resolved.
+    hidden=list(dict.fromkeys(form for path in [PLY_REPO,OPEN_REPO,HERE,out,*HIDE] for form in (path.absolute(),path.resolve())))
+    global WORK_ROOT
+    WORK_ROOT=Path(os.getenv('PILOT_WORK') or f'{out}-work').resolve()
+    for path in hidden:
+        assert path not in [WORK_ROOT,*WORK_ROOT.parents],f'PILOT_WORK is inside {path}, which is hidden. Set PILOT_WORK to a folder outside it.'
+    WORK_ROOT.mkdir(parents=True,exist_ok=True)
+    atexit.register(lambda:WORK_ROOT.exists() and not any(WORK_ROOT.iterdir()) and WORK_ROOT.rmdir())
+    home=Path.home().resolve()
     with tempfile.TemporaryDirectory(prefix='prep-',dir=WORK_ROOT) as tmp:
         work=Path(tmp)
         sources=prepare(work,frozen)
@@ -293,6 +316,7 @@ def main():
         freeze=dict(pins=PINS,binary_hash=BINARY_SHA256,model=MODEL,effort=EFFORT,tools=TOOLS,run_budget_usd=RUN_BUDGET_USD,
                     timeout=TIMEOUT,tasks={k:TASKS[k] for k in tasks},arms={k:ARMS[k] for k in arms},sources=sources,schedule=blocks,
                     settings=settings(['<harness>','<results>']),env=[*ENV_KEEP,*PASS_ENV],versions=versions,
+                    hidden=dict(more=len(HIDE),home=any(path in [home,*home.parents] for path in hidden)),
                     files={p:digest((HERE/p).read_bytes()) for p in ['design.py','run.py','transcript.py','wrong_ply.c']})
         if (out/'freeze.json').exists():assert json.loads((out/'freeze.json').read_text())==json.loads(json.dumps(freeze)),'the design changed after it was frozen'
         else:write(out/'freeze.json',freeze)
