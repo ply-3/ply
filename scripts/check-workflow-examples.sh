@@ -87,16 +87,24 @@ elif [ -n "$pin" ]; then
   fi
 fi
 
-# --- innerply/ply release tag
-tag_re="innerply/ply(@|/releases/tag/)v[0-9]$refc*"
+# --- ply-3/ply release tag
+tag_re="ply-3/ply(@|/releases/tag/)v[0-9]$refc*"
 readme_tags=$(matches "$tag_re" "$readme")
 header=$(sed -n 's/.*class="brand-pkg">\([^<]*\)<.*/\1/p' "$docs")
-[ -n "$readme_tags" ] || err "$readme has no innerply/ply@v<version> example"
+# GitHub Actions cannot follow a repository owner rename. A valid release
+# link elsewhere in the README must never mask a broken copyable workflow.
+action_refs=$(matches "uses: +[^ ]+/ply@$refc+" "$readme")
+if ! printf '%s\n' "$action_refs" | grep -Eq 'uses: +ply-3/ply@v[0-9]'; then
+  err "$readme has no ply-3/ply@v<version> example"
+fi
+if printf '%s\n' "$action_refs" | grep -Ev 'uses: +ply-3/ply@' | grep -q .; then
+  err "$readme has a Ply Action outside ply-3/ply"
+fi
 [ "$(printf '%s' "$header" | grep -c .)" -eq 1 ] || err "$docs should have one brand-pkg version in its header, not '$header'"
 
 all_tags=$(
   {
-    printf '%s\n' "$readme_tags" | sed -n 's/^\([^:]*\): innerply\/ply[@/a-z]*\(v.*\)$/\1: \2/p'
+    printf '%s\n' "$readme_tags" | sed -n 's/^\([^:]*\): ply-3\/ply[@/a-z]*\(v.*\)$/\1: \2/p'
     [ -z "$header" ] || echo "$docs header: $header"
   }
 )
@@ -121,4 +129,4 @@ if [ "$errors" -ne 0 ]; then
   echo "$errors workflow example check(s) failed" >&2
   exit 1
 fi
-echo "ok: actions/checkout pin '$pin', innerply/ply $tag, workspace $workspace"
+echo "ok: actions/checkout pin '$pin', ply-3/ply $tag, workspace $workspace"

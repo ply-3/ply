@@ -111,7 +111,7 @@ jobs:
           merge-multiple: true
       # Records which workflow, commit, and run built each archive, signed
       # through Sigstore. Verify a download with
-      # `gh attestation verify ply-<target>.tar.gz --repo innerply/ply`.
+      # `gh attestation verify ply-<target>.tar.gz --repo ply-3/ply`.
       # The .sha256 files come from the same job as the archives, so they show
       # that a download is intact, not who built it.
       - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
@@ -130,7 +130,7 @@ jobs:
           fi
 
   # Installs the release that publish just created, the way the action does for
-  # a caller that pins `innerply/ply@<tag>`, on a runner of each target that
+  # a caller that pins `ply-3/ply@<tag>`, on a runner of each target that
   # build publishes. CI runs the action only as `uses: ./`, which builds from
   # source, so this job is the only automated run of the download.
   verify-release:

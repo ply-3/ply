@@ -1,6 +1,11 @@
 # Agent Instructions (Ply Dogfooding)
 
-This repository dogfoods **Ply** to manage its own invariants, ADRs, and specs.
+This is **ply-3/ply**, the public Apache-2.0 repository for Ply³. The command stays `ply`.
+Check `git remote get-url origin` and `git status -sb` before editing. Directory names can be stale.
+
+- Follow [ADR-006](docs/adrs/006-open-core-scope.md) for scope. Local capabilities, public formats, the PR Action, static docs and their snapshot belong here. Hosted services and the homepage live elsewhere. `web/landing/` only redirects.
+- Read [the roadmap](docs/ROADMAP.md) and the relevant spec for current work. Record durable decisions in ADRs and progress in specs. Keep session history in the PR.
+- Treat active invariants and contracts as binding. Surface conflicts with implementation or proposals before changing intent.
 
 - Before modifying code in `crates/`, run:
   ```bash

@@ -2,7 +2,7 @@
 
 ## Report a vulnerability
 
-Don't open a public issue for a vulnerability. On the [Security tab](https://github.com/innerply/ply/security) of this repository, click **Report a vulnerability**. GitHub shows the report only to you and the maintainers. If the button isn't there, write to the contact in [LICENSING.md](./LICENSING.md).
+Don't open a public issue for a vulnerability. On the [Security tab](https://github.com/ply-3/ply/security) of this repository, click **Report a vulnerability**. GitHub shows the report only to you and the maintainers. If the button isn't there, write to the contact in [LICENSING.md](./LICENSING.md).
 
 Include the version or commit, the steps that show the problem, and what an attacker gains from it.
 
