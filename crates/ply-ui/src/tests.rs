@@ -216,6 +216,24 @@ fn the_fingerprint_covers_the_code_that_the_pages_show() {
     assert_ne!(before, crate::fingerprint::fingerprint(&repo.root));
 }
 
+/// A worktree inside the repository holds someone else's edits. The index
+/// doesn't read it, so a page that reloads for them shows nothing new.
+#[test]
+fn the_fingerprint_leaves_out_other_checkouts() {
+    let repo = Repo::new("fingerprint-nested");
+    repo.write("services/api/b.go", "package api\n");
+    repo.write(".claude/worktrees/w/.git", "gitdir: elsewhere\n");
+    repo.write(".claude/worktrees/w/b.go", "package api\n");
+    let before = crate::fingerprint::fingerprint(&repo.root);
+    repo.write(
+        ".claude/worktrees/w/b.go",
+        "package api\n\nfunc Charge() {}\n",
+    );
+    assert_eq!(before, crate::fingerprint::fingerprint(&repo.root));
+    repo.write("services/api/b.go", "package api\n\nfunc Charge() {}\n");
+    assert_ne!(before, crate::fingerprint::fingerprint(&repo.root));
+}
+
 fn context_fixture(name: &str) -> Repo {
     let repo = Repo::with_config(name);
     repo.write("src/pay.rs", "pub fn charge() {}\n");
