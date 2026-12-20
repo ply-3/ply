@@ -90,6 +90,7 @@ impl Repo {
             cfg: &cfg,
             kg: &kg,
             syms: &syms,
+            page_syms: &syms,
             lock: &lock,
             report: &report,
             search_depth,
@@ -105,6 +106,167 @@ impl Drop for Repo {
 
 fn doc(id: &str, kind: &str, status: &str, body: &str) -> String {
     format!("---\nid: {id}\nkind: {kind}\nstatus: {status}\n---\n\n# {id}\n\n{body}\n")
+}
+
+/// The first thing a new repository shows. Ply used to read three default
+/// folders and nothing else, so a service with its code in `internal/`, or
+/// with a small `packages/` beside a large `services/`, looked empty or
+/// nearly so, and nothing on the page said why.
+#[test]
+fn a_repository_without_ply_toml_shows_its_readme_and_all_its_code() {
+    let repo = Repo::new("unconfigured");
+    repo.write("README.md", "# Billing\n\nCharges cards.\n");
+    repo.write("go.mod", "module example.com/billing\n");
+    repo.write("packages/ui/a.ts", "export function shown() {}\n");
+    repo.write(
+        "services/api/b.go",
+        "package api\n\n// Charge takes the money.\nfunc Charge() {}\n",
+    );
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+
+    let docs: Vec<&str> = snap.docs.iter().map(|d| d.path.as_str()).collect();
+    assert_eq!(docs, ["README.md"]);
+    let pages = snap.generated.unwrap().pages;
+    let ids: Vec<&str> = pages.iter().map(|p| p.id.as_str()).collect();
+    assert_eq!(ids, ["code/packages/ui", "code/services/api"]);
+    assert!(pages[1].html.contains("Charge takes the money."));
+    assert_eq!(snap.context.files.len(), 2);
+
+    // A listed `code` is the author's choice, so the pages keep to it.
+    repo.write("ply.toml", "[project]\ncode = [\"packages\"]\n");
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    assert_eq!(snap.generated.unwrap().pages.len(), 1);
+    assert!(snap.docs.is_empty());
+}
+
+/// A doc that cites real code must not look broken only because nobody ran
+/// `ply init` and the code is in no default folder.
+#[test]
+fn a_doc_in_an_unconfigured_repository_finds_its_code() {
+    let repo = Repo::new("unconfigured-anchor");
+    repo.write("go.mod", "module example.com/billing\n");
+    repo.write("internal/pay/pay.go", "package pay\n\nfunc Charge() {}\n");
+    repo.write("docs/pay.md", "# Pay\n\n[[sym:Charge]] takes the money.\n");
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    assert_eq!((snap.counts.errors, snap.counts.anchors_verified), (0, 1));
+}
+
+/// People publish what `ply build` writes. The comments and names in the code
+/// must not join the docs there because someone upgraded Ply.
+#[test]
+fn build_leaves_the_code_pages_out_unless_asked() {
+    let repo = Repo::with_config("code-pages");
+    repo.write("docs/a.md", "# A\n");
+    repo.write(
+        "src/a.rs",
+        "/// A remark for the team.\npub fn charge() {}\n",
+    );
+    let out = repo.root.join("site");
+    for code_pages in [false, true] {
+        build_site(&repo.root, &out, code_pages).unwrap();
+        let script = fs::read_to_string(out.join("snapshot.js")).unwrap();
+        assert_eq!(script.contains("A remark for the team."), code_pages);
+    }
+}
+
+/// The page polls the fingerprint, so code that a page shows and the
+/// fingerprint leaves out would never update on screen.
+#[test]
+fn the_fingerprint_covers_the_code_that_the_pages_show() {
+    let repo = Repo::new("fingerprint-pages");
+    repo.write("packages/ui/a.ts", "export function shown() {}\n");
+    repo.write("services/api/b.go", "package api\n");
+    let before = crate::fingerprint::fingerprint(&repo.root);
+    repo.write("services/api/b.go", "package api\n\nfunc Charge() {}\n");
+    assert_ne!(before, crate::fingerprint::fingerprint(&repo.root));
+}
+
+fn context_fixture(name: &str) -> Repo {
+    let repo = Repo::with_config(name);
+    repo.write("src/pay.rs", "pub fn charge() {}\n");
+    repo.write("src/a.rs", "pub fn a() {}\n");
+    repo.write("src/job.rb", "def job\nend\n");
+    repo.write(
+        "docs/money.md",
+        &doc(
+            "inv/money",
+            "invariant",
+            "active",
+            "Money is é whole cents. [[sym:a]]",
+        ),
+    );
+    let long = "Ledger text. ".repeat(40);
+    repo.write(
+        "docs/pay.md",
+        &doc(
+            "spec/pay",
+            "spec",
+            "active",
+            &format!("[[sym:charge]]\n\n{long}"),
+        ),
+    );
+    repo
+}
+
+/// Someone who reads a bundle on the page has to see what the agent saw, so
+/// the stored parts join to the same bytes that `ply context` prints.
+#[test]
+fn snapshot_bundle_parts_join_to_the_cli_bundle() {
+    let repo = context_fixture("parts");
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    let cfg = PlyConfig::load_or_default(&repo.root).unwrap();
+    let kg = KnowledgeGraph::build_from_repo(&repo.root, &cfg).unwrap();
+    let syms = SymbolIndex::build_from_repo(&repo.root, &cfg.project.code).unwrap();
+
+    let mut linked = 0;
+    for file in &snap.context.files {
+        let paths = match file.linked_docs {
+            0 => vec![],
+            _ => vec![file.path.clone()],
+        };
+        linked += paths.len();
+        let cli = kg.compile_context(&repo.root, &paths, &syms, &cfg, None, None);
+        assert_eq!(
+            snap.bundle_markdown(file.bundle),
+            Some(cli.markdown()),
+            "{}",
+            file.path
+        );
+    }
+    assert_eq!(linked, 2);
+
+    // The text of a doc is in the snapshot once, as the doc, and not again in
+    // each bundle.
+    let json = serde_json::to_string(&snap.context).unwrap();
+    assert!(!json.contains("Ledger text."), "{json}");
+}
+
+/// A large repository has thousands of files that no doc mentions. They all
+/// get the same docs, so they share one bundle.
+#[test]
+fn snapshot_shares_the_repo_wide_bundle() {
+    let repo = context_fixture("shared");
+    repo.write("src/b.rs", "pub fn b() {}\n");
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    let bundle = |path: &str| {
+        (snap.context.files.iter())
+            .find(|f| f.path == path)
+            .map(|f| f.bundle)
+            .unwrap()
+    };
+    assert_eq!(bundle("src/b.rs"), bundle("src/job.rb"));
+    assert_ne!(bundle("src/b.rs"), bundle("src/pay.rs"));
+    // The shared bundle still holds the rule that applies to every file.
+    let shared = &snap.context.bundles[bundle("src/b.rs")];
+    assert_eq!(shared.slices[0].doc_id, "inv/money");
+}
+
+#[test]
+fn snapshot_lists_files_from_every_adapter() {
+    let repo = context_fixture("adapters");
+    let snap = snapshot_for_repo(&repo.root).unwrap();
+    let files: Vec<&str> = snap.context.files.iter().map(|f| f.path.as_str()).collect();
+    assert_eq!(files, ["src/a.rs", "src/job.rb", "src/pay.rs"]);
 }
 
 /// The graph exists to show which docs constrain the same code. If anchors
@@ -1141,9 +1303,9 @@ fn read_dir_bytes(dir: &std::path::Path) -> Vec<(String, Vec<u8>)> {
 fn a_rebuild_leaves_unrelated_temporary_files_alone() {
     let repo = Repo::with_config("rebuild-temp");
     let site = repo.root.join("site");
-    build_site(&repo.root, &site).unwrap();
+    build_site(&repo.root, &site, false).unwrap();
     repo.write("site/app.js.ply-tmp", "unsaved work");
-    build_site(&repo.root, &site).unwrap();
+    build_site(&repo.root, &site, false).unwrap();
     assert_eq!(
         fs::read_to_string(site.join("app.js.ply-tmp")).unwrap(),
         "unsaved work"
@@ -1157,11 +1319,11 @@ fn build_output_is_deterministic() {
     let (repo, _) = three_commits("determinism");
     let a = repo.root.join("out-a");
     let b = repo.root.join("out-b");
-    build_site(&repo.root, &a).unwrap();
-    build_site(&repo.root, &b).unwrap();
+    build_site(&repo.root, &a, false).unwrap();
+    build_site(&repo.root, &b, false).unwrap();
     let first = read_dir_bytes(&a);
     assert_eq!(first, read_dir_bytes(&b));
-    build_site(&repo.root, &a).unwrap();
+    build_site(&repo.root, &a, false).unwrap();
     assert_eq!(first, read_dir_bytes(&a), "a rebuild in place");
 
     let names: Vec<_> = first.iter().map(|(n, _)| n.as_str()).collect();
@@ -1193,17 +1355,19 @@ fn build_refuses_a_directory_it_did_not_create() {
     let site = repo.root.join("site");
     let before = read_dir_bytes(&site);
 
-    let err = build_site(&repo.root, &site).unwrap_err().to_string();
+    let err = build_site(&repo.root, &site, false)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("did not write it"), "{err}");
     assert_eq!(read_dir_bytes(&site), before);
 
     let not_dir = repo.root.join("docs/a.md");
-    assert!(build_site(&repo.root, &not_dir).is_err());
+    assert!(build_site(&repo.root, &not_dir, false).is_err());
     assert_eq!(fs::read_to_string(&not_dir).unwrap(), "# A\n");
 
     fs::create_dir_all(repo.root.join("empty")).unwrap();
-    build_site(&repo.root, &repo.root.join("empty")).unwrap();
-    build_site(&repo.root, &repo.root.join("new/nested")).unwrap();
+    build_site(&repo.root, &repo.root.join("empty"), false).unwrap();
+    build_site(&repo.root, &repo.root.join("new/nested"), false).unwrap();
 }
 
 /// A cloned repository can commit `ply-site/` with a build marker and files
@@ -1225,7 +1389,7 @@ fn build_never_writes_through_a_link_in_its_output_directory() {
     for name in ["snapshot.js", "index.html", "app.js", "app.css"] {
         symlink(&victim, site.join(name)).unwrap();
     }
-    build_site(&repo.root, &site).unwrap();
+    build_site(&repo.root, &site, false).unwrap();
     assert_eq!(fs::read_to_string(&victim).unwrap(), "# mine\n");
     for name in ["snapshot.js", "index.html", "app.js", "app.css"] {
         let meta = fs::symlink_metadata(site.join(name)).unwrap();
@@ -1240,12 +1404,16 @@ fn build_never_writes_through_a_link_in_its_output_directory() {
     let marked = repo.root.join("marked");
     repo.write("marked/keep.txt", "mine\n");
     symlink(site.join(BUILD_MARKER), marked.join(BUILD_MARKER)).unwrap();
-    let err = build_site(&repo.root, &marked).unwrap_err().to_string();
+    let err = build_site(&repo.root, &marked, false)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("did not write it"), "{err}");
 
     let linked_out = repo.root.join("linked-out");
     symlink(repo.root.join("outside"), &linked_out).unwrap();
-    let err = build_site(&repo.root, &linked_out).unwrap_err().to_string();
+    let err = build_site(&repo.root, &linked_out, false)
+        .unwrap_err()
+        .to_string();
     assert!(err.contains("symbolic link"), "{err}");
     assert_eq!(fs::read_to_string(&victim).unwrap(), "# mine\n");
 }
@@ -1258,7 +1426,7 @@ fn build_output_loads_only_local_resources() {
     let repo = Repo::with_config("local");
     repo.write("docs/a.md", "# A\n");
     let out = repo.root.join("site");
-    build_site(&repo.root, &out).unwrap();
+    build_site(&repo.root, &out, false).unwrap();
     let index = fs::read_to_string(out.join("index.html")).unwrap();
 
     let mut refs = Vec::new();
@@ -1273,7 +1441,7 @@ fn build_output_loads_only_local_resources() {
         refs.into_iter().partition(|r| r.starts_with('#'));
     resources.sort();
     assert_eq!(resources, ["app.css", "app.js", "snapshot.js"]);
-    assert_eq!(fragments, ["#graph", "#board", "#heatmap"]);
+    assert_eq!(fragments, ["#graph", "#code", "#board", "#heatmap"]);
     assert!(index.contains(&format!(
         "<meta http-equiv=\"Content-Security-Policy\" content=\"{CSP_META}\">"
     )));

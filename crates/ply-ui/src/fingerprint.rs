@@ -28,7 +28,7 @@ pub fn fingerprint(root: &Path) -> String {
     entries.push(format!("HEAD {}", head_commit(root).unwrap_or_default()));
     // An unreadable `ply.toml` still fingerprints: its own entry changes when
     // someone fixes it, and the defaults stand in for the roots until then.
-    let cfg = PlyConfig::load_or_default(root).unwrap_or_default();
+    let cfg = PlyConfig::load_or_init(root).unwrap_or_default();
     for doc_root in &cfg.doc_roots(root) {
         walk(
             root,
@@ -38,7 +38,7 @@ pub fn fingerprint(root: &Path) -> String {
             |ext| ext == "md",
         );
     }
-    for code_root in &cfg.project.code {
+    for code_root in &cfg.page_roots() {
         walk(root, code_root, &mut entries, is_skipped_dir_name, |ext| {
             ply_ast::lang::for_extension(ext).is_some()
         });

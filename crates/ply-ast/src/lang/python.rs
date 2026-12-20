@@ -52,6 +52,7 @@ use tree_sitter::Node;
 use super::{
     add, flush, named, Collector, Emitter, Language, Manifests, Normalization, Pending, Structure,
 };
+use crate::comment::Comments;
 
 pub struct Python;
 
@@ -74,6 +75,10 @@ static NORMALIZATION: Normalization = Normalization {
 impl Language for Python {
     fn name(&self) -> &'static str {
         "Python"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Docstrings
     }
 
     fn hash_rules(&self) -> u32 {

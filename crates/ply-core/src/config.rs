@@ -217,6 +217,41 @@ impl PlyConfig {
         Ok(cfg)
     }
 
+    /// Loads `ply.toml` if present, or falls back to what suits the repository:
+    /// the code roots that `ply init` would write, and the `README.md` at the
+    /// repository root as a doc.
+    ///
+    /// The views use this, so a repository that never ran `ply init` shows its
+    /// code and the doc that most repositories have. `ply check` keeps
+    /// [`PlyConfig::load_or_default`]: with no `ply.toml` and no code under the
+    /// default roots, it warns that it read none, and `--strict` fails until
+    /// someone chooses the roots.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `ply.toml` can't be read or parsed, or if the
+    /// repository root can't be read.
+    pub fn load_or_init(repo_root: &Path) -> Result<Self> {
+        let mut cfg = Self::load_or_default(repo_root)?;
+        if !repo_root.join("ply.toml").exists() {
+            cfg.project.code = crate::init_code_roots(repo_root, &cfg.project.code)?.0;
+            cfg.project.docs.insert(0, "README.md".to_string());
+        }
+        Ok(cfg)
+    }
+
+    /// The code roots that the generated pages cover: `code` when `ply.toml`
+    /// lists it, and otherwise the whole repository. `ply init` leaves out a
+    /// folder such as `services/` when a default root holds code, because a
+    /// wider index can make an anchor ambiguous. The pages hold no anchors.
+    pub fn page_roots(&self) -> Vec<String> {
+        if self.project.code_is_explicit {
+            self.project.code.clone()
+        } else {
+            vec![".".to_string()]
+        }
+    }
+
     /// Parses the text of a `ply.toml`, such as the one at another commit.
     pub fn parse(raw: &str) -> Result<Self> {
         Ok(toml::from_str(raw)?)

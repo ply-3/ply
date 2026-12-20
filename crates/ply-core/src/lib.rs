@@ -8,6 +8,7 @@ pub mod links;
 pub mod lock;
 pub mod model;
 pub mod overview;
+pub mod pages;
 pub mod parser;
 pub mod query;
 pub mod render;
@@ -23,7 +24,7 @@ pub mod verify;
 
 pub use atomic_write::write_atomic;
 pub use bundle::why as format_relevance;
-pub use code_roots::{other_source_folders, root_source_files};
+pub use code_roots::{init_code_roots, other_source_folders, root_source_files};
 pub use config::PlyConfig;
 pub use graph::{
     ChangeSelection, CompiledContext, ContextSlice, Coverage, KnowledgeGraph, OmittedDoc,

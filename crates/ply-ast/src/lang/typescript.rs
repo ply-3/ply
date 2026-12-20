@@ -35,6 +35,7 @@ use tree_sitter::Node;
 use super::{
     add, flush, named, Collector, Emitter, Language, Manifests, Normalization, Pending, Structure,
 };
+use crate::comment::Comments;
 
 pub struct TypeScript;
 
@@ -71,6 +72,10 @@ pub(super) static NORMALIZATION: Normalization = Normalization {
 impl Language for TypeScript {
     fn name(&self) -> &'static str {
         "TypeScript"
+    }
+
+    fn comments(&self) -> Comments {
+        Comments::Slashes
     }
 
     fn hash_rules(&self) -> u32 {

@@ -2,8 +2,8 @@
 //
 // The binary computes every count, state, column, and diff. This file lays
 // them out and draws them. It builds elements with DOM calls; the only HTML
-// it inserts is each doc's body, which the binary rendered with raw HTML
-// escaped.
+// it inserts is the body of each doc and each generated page, which the
+// binary rendered with raw HTML escaped.
 (function () {
   "use strict";
 
@@ -74,7 +74,8 @@
   function route() {
     var hash = decodeURIComponent(location.hash.replace(/^#/, ""));
     if (hash.indexOf("doc=") === 0) return { view: "doc", id: hash.slice(4) };
-    if (hash === "board" || hash === "heatmap") return { view: hash };
+    if (hash.indexOf("page=") === 0) return { view: "page", id: hash.slice(5) };
+    if (hash === "board" || hash === "heatmap" || hash === "code") return { view: hash };
     return { view: "graph" };
   }
 
@@ -110,6 +111,7 @@
       ? "Read-only. Updates when files change."
       : "Static export. Rebuild with ply build to update.";
     var current = route().view;
+    if (current === "page") current = "code";
     Array.prototype.forEach.call(document.querySelectorAll("#nav a"), function (a) {
       a.classList.toggle("active", a.getAttribute("data-view") === current);
     });
@@ -483,6 +485,55 @@
     view.appendChild(article);
   }
 
+  // Generated pages
+
+  function renderCode(view) {
+    var generated = snapshot().generated;
+    if (!generated) {
+      view.appendChild(el("p", { class: "empty", text: "This export leaves out the pages that Ply writes from the code. To include them, run ply build --code-pages." }));
+      return;
+    }
+    var pages = generated.pages.filter(function (p) {
+      return p.title.toLowerCase().indexOf(filterText.toLowerCase()) !== -1;
+    });
+    view.appendChild(el("p", {
+      class: "muted",
+      text: "Ply writes these pages from the code each time it reads it. They aren't docs, and an agent doesn't get them as context."
+    }));
+    if (!pages.length) {
+      view.appendChild(el("p", {
+        class: "empty",
+        text: generated.pages.length ? "No pages match the filter." : "Ply found no code to describe."
+      }));
+      return;
+    }
+    view.appendChild(el("ul", null, pages.map(function (p) {
+      var note = plural(p.entries, "entry", "entries") + (p.id === "schema" ? "" : ", " + p.described + " described");
+      return el("li", null, [
+        el("a", { href: "#page=" + encodeURIComponent(p.id), text: p.title }),
+        el("span", { class: "muted", text: " " + note })
+      ]);
+    })));
+    if (generated.folders_left_out) {
+      view.appendChild(el("p", {
+        class: "muted",
+        text: plural(generated.folders_left_out, "more folder has", "more folders have") + " code and no page."
+      }));
+    }
+  }
+
+  function renderPage(view, id) {
+    var page = (snapshot().generated || { pages: [] }).pages.filter(function (p) { return p.id === id; })[0];
+    if (!page) {
+      view.appendChild(el("p", { class: "empty", text: "No page has the ID " + id + ". Its code might have moved." }));
+      return;
+    }
+    var body = el("div", { class: "body" });
+    // The binary rendered this HTML, as it does a doc's.
+    body.innerHTML = page.html;
+    view.appendChild(el("article", { class: "doc" }, [el("h1", { text: page.title }), body]));
+  }
+
   // Shell
 
   function render() {
@@ -491,6 +542,8 @@
     view.textContent = "";
     var r = route();
     if (r.view === "doc") renderDoc(view, r.id);
+    else if (r.view === "page") renderPage(view, r.id);
+    else if (r.view === "code") renderCode(view);
     else if (r.view === "board") renderBoard(view);
     else if (r.view === "heatmap") renderHeatmap(view);
     else renderGraph(view);
