@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { readSite } = require('./snapshot.js');
+const { readSite, checkBundle } = require('./snapshot.js');
 const read = name => fs.readFileSync(path.join(process.argv[2], name), 'utf8');
 const data = readSite(read('site-data.js'));
 const index = read('llms.txt');
@@ -15,7 +15,7 @@ for (const file of data.files) {
   assert.ok(index.includes(`(${bundle}.md)`), 'llms.txt omits ' + file.path);
   assert.equal(read(bundle + '.md'), file.md, file.path);
   const json = JSON.parse(read(bundle + '.json'));
-  assert.deepEqual(json.slices.map(s => s.doc_id), file.slices.map(s => s.doc_id), file.path);
+  checkBundle(file, json);
 }
 
 // The serializer must be linked directly so agents know why this rule applies.
@@ -26,12 +26,28 @@ assert.equal(rule.editable_by_agent, false);
 assert.equal(rule.partial, false);
 assert.ok(rule.relevance.some(link => link.origin === 'mapping'));
 
+// A download can keep every doc ID in order and still give an agent
+// different permissions or hide the fact that a rule was omitted.
+const download = JSON.parse(read('context/' + source.path + '.json'));
+const grant = download.slices.find(slice => slice.doc_id === rule.doc_id);
+grant.editable_by_agent = true;
+assert.throws(() => checkBundle(source, download), /slice metadata/);
+grant.editable_by_agent = false;
+const other = { ...download, target_paths: ['other.rs'] };
+assert.throws(() => checkBundle(source, other), /target/);
+const extra = { ...download, omitted: [...download.omitted, { doc_id: 'missing' }] };
+assert.throws(() => checkBundle(source, extra), /omissions/);
+
 const encode = value => `window.PLY_SITE = ${JSON.stringify(value)};`;
 assert.throws(() => readSite('window.OTHER = {};'), /PLY_SITE/);
 assert.throws(() => readSite(encode({ ...data, site_schema_version: 2 })), /site_schema_version/);
 assert.throws(() => readSite(encode({ ...data, repo_url: 'https://example.org' })), /repo_url/);
 // A missing state can make a drifted edge look clean. A missing permission
 // can make a binding slice look editable. Fail before either reaches Pages.
+const unlocked = readSite(read('site-data.js'));
+const invariant = unlocked.files.flatMap(file => file.slices).find(slice => slice.kind === 'invariant');
+invariant.editable_by_agent = true;
+assert.throws(() => readSite(encode(unlocked)), /must be read-only/);
 delete data.graph.edges[0].state;
 assert.throws(() => readSite(encode(data)), /edges\[0\]\.state/);
 const fresh = readSite(read('site-data.js'));

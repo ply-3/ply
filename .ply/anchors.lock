@@ -589,8 +589,8 @@
 {"bind":"adr/004-apache-2-license","anchor":"file:NOTICE","content":"9a9399e21e4d9296","rules":"file-1"}
 {"bind":"adr/004-apache-2-license","anchor":"file:deny.toml","content":"47a5f7e728376a22","rules":"file-1"}
 {"bind":"contract/pages","anchor":"file:scripts/site/build-docs.js","content":"e1e51f91314d1154","rules":"file-1"}
-{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.js","content":"38f58a382f186d94","rules":"file-1"}
-{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.test.js","content":"16b5a3be079f82e3","rules":"file-1"}
+{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.js","content":"c5fbb6d71824dd9c","rules":"file-1"}
+{"bind":"contract/pages","anchor":"file:scripts/site/snapshot.test.js","content":"41b60fd9e58ac847","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:.github/workflows/ply-report.yml","content":"a83b960fa6487683","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:.github/workflows/release.yml","content":"34f5b472d8c4c8f1","rules":"file-1"}
 {"bind":"spec/v0.3-first-run-and-review-loop","anchor":"file:action.yml","content":"f5bec89dc36697da","rules":"file-1"}

@@ -49,10 +49,22 @@ function readSite(script) {
       selection(slice, where);
       fields(slice, where, 'string', ['evidence']);
       fields(slice, where, 'boolean', ['editable_by_agent']);
+      if (slice.kind === 'contract' || slice.kind === 'invariant' || slice.authority === 'binding') {
+        assert.equal(slice.editable_by_agent, false, where + ' must be read-only');
+      }
     });
     rows(file.omitted, `${at}.omitted`, selection);
   });
   return data;
 }
 
-module.exports = { readSite };
+// The JSON download carries the slice bodies. The inline export keeps the
+// same metadata and omissions, even when two files have the same doc IDs.
+function checkBundle(file, json) {
+  assert.deepEqual(json.target_paths, [file.path], file.path + ' target');
+  const metadata = json.slices.map(({ body, ...slice }) => slice);
+  assert.deepEqual(metadata, file.slices, file.path + ' slice metadata');
+  assert.deepEqual(json.omitted, file.omitted, file.path + ' omissions');
+}
+
+module.exports = { readSite, checkBundle };
