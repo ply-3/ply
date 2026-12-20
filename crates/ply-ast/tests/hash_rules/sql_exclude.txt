@@ -7,3 +7,26 @@ CREATE TABLE room_bookings (
   cancelled boolean NOT NULL DEFAULT false,
   EXCLUDE USING gist (room WITH =, tstzrange(starts_at, ends_at) WITH &&)
 );
+
+-- The grammar ends this table at the first constraint's own parenthesis.
+CREATE TABLE desk_bookings (
+  id bigint PRIMARY KEY,
+  desk int NOT NULL,
+  during tstzrange NOT NULL,
+  EXCLUDE USING gist (desk WITH =, during WITH &&) WHERE (desk > 0),
+  note text DEFAULT 'none; yet',
+  owner int REFERENCES people (id)
+) TABLESPACE fast;
+
+-- It reads this table's second constraint as the column list.
+CREATE TABLE car_bookings (
+  car int NOT NULL,
+  during tstzrange NOT NULL,
+  EXCLUDE USING gist (car WITH =, during WITH &&),
+  EXCLUDE USING gist (car WITH =, during WITH -|-)
+);
+
+CREATE TABLE rooms (
+  id int PRIMARY KEY,
+  name text NOT NULL
+);
