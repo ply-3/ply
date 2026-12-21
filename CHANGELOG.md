@@ -2,6 +2,10 @@
 
 This file lists the changes that people who run Ply notice. A release's tag is `v` and the version. Until version 1.0, a minor version can change commands, settings, and file formats.
 
+## Unreleased
+
+- **Ply skips files that a tool wrote**: Ply doesn't parse a source file larger than 4 MiB, a JavaScript file whose name ends in `.min.js`, `.min.mjs`, or `.min.cjs`, or a JavaScript file with a line longer than 10,000 bytes. `ply check` lists each one with the reason in `N_UNREADABLE_SOURCES`, as it does for a file that took too long to parse. In 0.2.0, Ply parsed minified bundles of any size. If a doc anchors a symbol in such a file, the anchor is broken: anchor the source that the file was built from. A `file` anchor still tracks it.
+
 ## 0.2.0 (2026-12-19)
 
 - **The repository is `ply-3/ply`**: if a workflow has `uses: innerply/ply@v0.1.1`, change it to `uses: ply-3/ply@v0.2.0`. GitHub Actions doesn't follow a renamed owner. Releases from this one on are signed under `ply-3/ply`. To verify an earlier archive, see "Install" in the README.
