@@ -37,6 +37,9 @@ pub struct Passage {
     pub line: usize,
     pub before: String,
     pub after: String,
+    /// Whether a line of a code block changed, where whitespace counts.
+    #[serde(skip)]
+    literal: bool,
 }
 
 impl RuleEdit {
@@ -152,6 +155,7 @@ fn changed_passages(old: &str, new: &str) -> Vec<Passage> {
                 line: said(after).or_else(|| said(before)).unwrap_or(1),
                 before: old,
                 after: new,
+                literal,
             });
         }
         before.clear();
@@ -265,20 +269,22 @@ impl Mark {
 /// through and the added words underlined in bold. Every word comes from the
 /// repository under review, so all of it goes through [`md_text`].
 pub(crate) fn mark_words(passage: &Passage) -> String {
-    // A word diff cannot show these edits. Retain the line layout when
-    // splitting into words would lose spacing, or all words are unchanged.
+    // A word diff cannot show these edits to a code block. Retain the line
+    // layout when splitting into words would lose spacing, or all words are
+    // unchanged. Spacing in prose says nothing, so its words are marked.
     let loses_spacing = |text: &str| {
         text.ends_with('\n')
             || text.lines().any(|line| {
                 line.is_empty() || line.trim() != line || line.contains("  ") || line.contains('\t')
             })
     };
-    if loses_spacing(&passage.before)
-        || loses_spacing(&passage.after)
-        || passage
-            .before
-            .split_whitespace()
-            .eq(passage.after.split_whitespace())
+    if passage.literal
+        && (loses_spacing(&passage.before)
+            || loses_spacing(&passage.after)
+            || passage
+                .before
+                .split_whitespace()
+                .eq(passage.after.split_whitespace()))
     {
         return mark_literal(passage);
     }
@@ -359,6 +365,34 @@ mod tests {
             marked(&rewrapped),
             ["A retry <del>must</del> <ins><b>should</b></ins> persist<br>the key before it calls<br>the provider."]
         );
+    }
+
+    /// Prose is indented in a nested list, and it can hold a hard break or a
+    /// blank line. The changed word must stand out there too.
+    #[test]
+    fn a_weakened_word_is_marked_whatever_the_spacing_of_the_prose() {
+        let word = "<del>must</del> <ins><b>should</b></ins>";
+        for prose in [
+            "1. Keys:\n   - A key must rotate.",
+            "- A key\n  that must rotate.",
+            "A key must rotate.  \nIt has an owner.",
+            "Keys expire.  A key must rotate.",
+            "A key must\trotate.",
+        ] {
+            let old = format!("{RULE}\n{prose}\n");
+            let new = format!("{RULE}\n{}\n", prose.replace("must", "should"));
+            let edit = RuleEdit::between("a", "a.md", Some(&old), Some(&new));
+            assert_eq!(edit.passages.len(), 1, "{prose}");
+            let shown = mark_words(&edit.passages[0]);
+            assert!(shown.contains(word), "{prose}: {shown}");
+            assert_eq!(shown.matches("<del>").count(), 1, "{prose}: {shown}");
+        }
+        // The edit also joins two paragraphs, so it spans a blank line.
+        let old = format!("{RULE}\nA key must rotate.\n\nA log must stay.\n");
+        let new = format!("{RULE}\nA key should rotate.\nA log should stay.\n");
+        let edit = RuleEdit::between("a", "a.md", Some(&old), Some(&new));
+        let shown: String = edit.passages.iter().map(mark_words).collect();
+        assert_eq!(shown.matches(word).count(), 2, "{shown}");
     }
 
     /// The lock's text hash ignores both, so the report must not send a
