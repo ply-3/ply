@@ -168,6 +168,7 @@ fn a_snapshot_shows_a_supersedes_sentence_without_inventing_a_link() {
     assert_eq!(new.markdown, text);
     assert_eq!(new.status, ply_core::DocStatus::Accepted);
     assert_eq!(new.title, "Decision");
+    assert!(new.html.starts_with("<h1>Decision</h1>"));
     assert!(new.html.contains("Earlier guidance [[adr/old]]"));
     assert!(new.html.contains("&lt;img src=x&gt; &amp;"));
     assert!(!new.html.contains("<a ") && !new.html.contains("<img"));

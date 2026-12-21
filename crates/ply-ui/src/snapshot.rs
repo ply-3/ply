@@ -364,8 +364,15 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
     });
     for doc in &mut snapshot.docs {
         if let Some(note) = notes.remove(&doc.id) {
+            // Readers can use the opening heading as the page title. Keep
+            // it first, with the note immediately below it.
+            let at = if doc.html.starts_with("<h1>") {
+                doc.html.find("</h1>").map_or(0, |i| i + "</h1>".len())
+            } else {
+                0
+            };
             doc.html.insert_str(
-                0,
+                at,
                 &format!(
                     "<p><strong>Source note</strong></p><pre>{}</pre>\n",
                     escape(&note)
