@@ -130,14 +130,24 @@ fn changed_passages(old: &str, new: &str) -> Vec<Passage> {
         if before.is_empty() && after.is_empty() {
             return;
         }
+        let said = |lines: &[Line]| {
+            lines
+                .iter()
+                .find(|line| line.literal || !line.text.trim().is_empty())
+                .map(|line| line.number)
+        };
         let text = |lines: &[Line]| {
+            // Blank lines between paragraphs are no text on this side.
+            if said(lines).is_none() {
+                return String::new();
+            }
             let mut text = lines
                 .iter()
                 .map(|line| line.text)
                 .collect::<Vec<_>>()
                 .join("\n");
-            // Distinguish a run of blank lines from no lines on this side.
-            if !lines.is_empty() && lines.iter().all(|line| line.text.is_empty()) {
+            // Distinguish blank lines of a code block from no lines at all.
+            if lines.iter().all(|line| line.text.is_empty()) {
                 text.push('\n');
             }
             text
@@ -145,12 +155,6 @@ fn changed_passages(old: &str, new: &str) -> Vec<Passage> {
         let (old, new) = (text(before), text(after));
         let literal = before.iter().chain(after.iter()).any(|line| line.literal);
         if literal || !old.split_whitespace().eq(new.split_whitespace()) {
-            let said = |lines: &[Line]| {
-                lines
-                    .iter()
-                    .find(|line| line.literal || !line.text.trim().is_empty())
-                    .map(|line| line.number)
-            };
             passages.push(Passage {
                 line: said(after).or_else(|| said(before)).unwrap_or(1),
                 before: old,

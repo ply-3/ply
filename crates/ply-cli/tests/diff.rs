@@ -163,6 +163,31 @@ mod diff {
         fs::remove_dir_all(&root).unwrap();
     }
 
+    /// A reviewer looks for deleted rules by their label. A blank line left in
+    /// place of the rule is no new wording.
+    #[test]
+    fn a_rule_replaced_by_blank_lines_is_reported_as_removed() {
+        let path = "docs/privacy.md";
+        let rule = format!("{PRIVACY}Rotate keys daily.\nKeep the audit log.\n");
+        for blank in ["\n", "\n\n", "  \n"] {
+            let root = repo("rule-blanked", &[(path, &rule)]);
+            stdout(&root, &["ack"]);
+            commit(&root);
+            write(&root, path, &rule.replace("Rotate keys daily.\n", blank));
+            let raw = stdout(&root, &["diff", "HEAD", "--format", "json"]);
+            let report: Value = serde_json::from_str(&raw).unwrap();
+            assert_eq!(
+                report["rule_edits"][0]["passages"],
+                json!([{"line": 9, "before": "Rotate keys daily.", "after": ""}]),
+                "{blank:?}"
+            );
+            let md = stdout(&root, &["diff", "HEAD", "--format", "markdown"]);
+            assert!(md.contains("<sub>Removed from line 9</sub>"), "{md}");
+            assert!(md.contains("\n> <del>Rotate keys daily.</del>\n"), "{md}");
+            fs::remove_dir_all(&root).unwrap();
+        }
+    }
+
     /// A doc-2 hash cannot say whether indentation changed. Equal hashes
     /// still pass, while differences stay uncertain until the next ack.
     #[test]
