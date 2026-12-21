@@ -98,6 +98,7 @@
 {"bind":"spec/v0.2.x-java","anchor":"sym:Structure","symbol":"ply_ast::lang::Structure","sig":"1471174995157127","body":"1142c984428f4999","rules":"rust-1","src":"1d7e9e7317c7627e"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:SymbolIndex::resolve","symbol":"ply_ast::SymbolIndex::resolve","sig":"829d60c71672615b","body":"87ec9c46544fc993","rules":"rust-1","src":"5cafc9fcd08b77e2"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:UNSUPPORTED_EXTENSIONS","symbol":"ply_ast::UNSUPPORTED_EXTENSIONS","sig":"623afbca63a1c1ef","body":"623afbca63a1c1ef","rules":"rust-1","src":"07550f94dcba867e"}
+{"bind":"spec/v0.2.x-java","anchor":"sym:init_code_roots","symbol":"ply_core::code_roots::init_code_roots","sig":"9f314ef6574a4d84","body":"89361676e082e596","rules":"rust-1","src":"367913a8b233b26d"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:lang::add","symbol":"ply_ast::lang::add","sig":"5ffdae55a7595c64","body":"1b7a90707cfbc054","rules":"rust-1","src":"e474167d4e6cc1f1"}
 {"bind":"spec/v0.2.x-java","anchor":"test:common_languages_without_an_adapter_are_counted_not_skipped","symbol":"ply_ast::tests::common_languages_without_an_adapter_are_counted_not_skipped","sig":"14492e6202f51a6d","body":"604d9bbbd3cfc79d","rules":"rust-1","src":"10be17d322de7687"}
 {"bind":"spec/v0.2.x-java","anchor":"test:hash_rules_version_rises_when_a_hash_changes","symbol":"ply_ast::tests::hash_rules::hash_rules_version_rises_when_a_hash_changes","sig":"18a448867d7e6ff8","body":"e4ad6602a4299f37","rules":"rust-1","src":"73393861ebe80213"}
