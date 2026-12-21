@@ -1103,7 +1103,14 @@ pub fn write_rendered(root: &Path, render: &RepoRender) -> Result<Vec<PathBuf>> 
         return Ok(written);
     }
     let _writer = crate::lock_checkout(root)?;
+    let mut replaced: BTreeSet<PathBuf> = BTreeSet::new();
     for doc in render.docs.iter().filter(|d| d.changed()) {
+        // A link to a doc that this run replaced already shows the new text.
+        // Its original bytes are gone, and that is no conflict.
+        let file = root.join(&doc.path);
+        if file.canonicalize().is_ok_and(|f| replaced.contains(&f)) {
+            continue;
+        }
         crate::atomic_write::replace_atomic(
             root,
             &doc.path,
@@ -1111,9 +1118,8 @@ pub fn write_rendered(root: &Path, render: &RepoRender) -> Result<Vec<PathBuf>> 
             Some(doc.original.as_bytes()),
         )
         .with_context(|| {
-            let path = root.join(&doc.path);
             if written.is_empty() {
-                return format!("failed to replace {}", path.display());
+                return format!("failed to replace {}", file.display());
             }
             let earlier = written
                 .iter()
@@ -1122,9 +1128,10 @@ pub fn write_rendered(root: &Path, render: &RepoRender) -> Result<Vec<PathBuf>> 
                 .join(", ");
             format!(
                 "failed to replace {} (already written: {earlier})",
-                path.display()
+                file.display()
             )
         })?;
+        replaced.extend(file.canonicalize());
         written.push(doc.path.clone());
     }
     Ok(written)

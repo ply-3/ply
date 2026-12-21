@@ -189,6 +189,50 @@ fn render_preserves_a_concurrent_save_and_reports_earlier_writes() {
     fs::remove_dir_all(root).unwrap();
 }
 
+/// A docs folder can hold a link to another doc. The run's own write to the
+/// target is no conflict, and the docs after the link still need theirs.
+#[cfg(unix)]
+#[test]
+fn a_link_to_a_doc_that_this_run_wrote_is_no_conflict() {
+    let root = std::env::temp_dir().join(format!("ply-linked-{}", std::process::id()));
+    let docs = root.join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    let raw = query_doc("symbols(path=src)", "");
+    // One link sorts after its target, and one sorts before it.
+    let paths = ["docs/a.md", "docs/b.md", "docs/c.md", "docs/z.md"];
+    let fx = fixture_with_docs(
+        &[("src/billing.rs", CODE)],
+        &paths.map(|p| (p, raw.as_str())),
+    );
+    let mut cx = fx.cx();
+    cx.root = &root;
+    fs::write(root.join("docs/a.md"), &raw).unwrap();
+    fs::write(root.join("docs/z.md"), &raw).unwrap();
+    std::os::unix::fs::symlink("a.md", root.join("docs/b.md")).unwrap();
+    std::os::unix::fs::symlink("z.md", root.join("docs/c.md")).unwrap();
+
+    let plan = render_repo(&cx).unwrap();
+    assert_eq!(plan.docs.iter().filter(|d| d.changed()).count(), 4);
+    let written = write_rendered(&root, &plan).unwrap();
+    assert_eq!(
+        written,
+        ["docs/a.md", "docs/c.md", "docs/z.md"].map(PathBuf::from)
+    );
+    assert_eq!(
+        fs::read_link(root.join("docs/b.md")).unwrap(),
+        Path::new("a.md")
+    );
+    for (path, doc) in paths.iter().zip(&plan.docs) {
+        assert_eq!(
+            fs::read(root.join(path)).unwrap(),
+            doc.rendered.as_bytes(),
+            "{path}"
+        );
+    }
+    assert!(render_repo(&cx).unwrap().is_clean());
+    fs::remove_dir_all(root).unwrap();
+}
+
 #[test]
 fn only_one_render_can_replace_the_same_original() {
     let root = std::env::temp_dir().join(format!("ply-renders-{}", std::process::id()));
