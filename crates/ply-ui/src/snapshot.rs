@@ -335,6 +335,13 @@ pub struct Inputs<'a> {
 /// Returns an error when the configuration, a doc, or the lock cannot be read,
 /// as `ply check` does.
 pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
+    with_inputs(root, |_| ()).map(|(snapshot, ())| snapshot)
+}
+
+pub(crate) fn with_inputs<T>(
+    root: &Path,
+    inspect: impl FnOnce(&Inputs<'_>) -> T,
+) -> Result<(Snapshot, T)> {
     let mut cfg = PlyConfig::load_or_init(root)?;
     let (kg, mut notes) = match KnowledgeGraph::for_snapshot(root, &cfg) {
         Err(_) if !root.join("ply.toml").exists() => {
@@ -352,7 +359,7 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
     };
     let lock = load_lock(root)?;
     let report = verify(root, &kg, &syms, &lock, &cfg);
-    let mut snapshot = build_snapshot(&Inputs {
+    let inputs = Inputs {
         root,
         cfg: &cfg,
         kg: &kg,
@@ -361,7 +368,8 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
         lock: &lock,
         report: &report,
         search_depth: DEFAULT_SEARCH_DEPTH,
-    });
+    };
+    let mut snapshot = build_snapshot(&inputs);
     for doc in &mut snapshot.docs {
         if let Some(note) = notes.remove(&doc.id) {
             // Readers can use the opening heading as the page title. Keep
@@ -380,7 +388,7 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
             );
         }
     }
-    Ok(snapshot)
+    Ok((snapshot, inspect(&inputs)))
 }
 
 /// The state of each `(doc ID, anchor key)`: the most severe diagnostic on it.

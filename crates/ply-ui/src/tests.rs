@@ -1720,3 +1720,69 @@ fn header_counts_regions_that_are_not_current() {
     assert_eq!(count("views/orphan"), (1, 2));
     assert_eq!(snap.counts.regions_not_current, 5);
 }
+
+#[test]
+fn discoveries_are_navigation_only_and_follow_the_checkout() {
+    use crate::discovery::snapshot_with_discovery;
+    let repo = Repo::new("discovery");
+    repo.write(
+        "src/post.py",
+        "from .ledger import pay\n# from .other import foo\ndef charge(): pass\n",
+    );
+    repo.write("src/ledger.py", "def pay(): pass\n");
+    repo.write("src/other.py", "def foo(): pass\n");
+    repo.write("docs/a.md","---\nid: guide\nsupersedes: See src/other.py\n---\n# Guide\n\n`post.py`\nSee src/post.py:3 and `ledger.py`.\n");
+    repo.write("docs/b.md", &doc("old", "adr", "superseded", "src/post.py"));
+    repo.write(
+        "docs/c.md",
+        &doc("memo", "scratch", "active", "src/post.py"),
+    );
+    repo.write("docs/d.md","\n```\nsrc/post.py\n```\nhttps://test.invalid/src/post.py old/src/post.py src/post.py.bak [src/post.py](https://example.org)\n");
+    let (snapshot, files) = snapshot_with_discovery(&repo.root).unwrap();
+    let post = &files["src/post.py"];
+    assert_eq!(post.mentions.len(), 1);
+    assert_eq!(post.mentions[0].line, 8);
+    assert!(!post.mentions[0].filename_only);
+    assert_eq!(post.definitions[0].name, "charge");
+    assert_eq!(post.definitions[0].line, 3);
+    assert_eq!(post.imports.len(), 1);
+    assert_eq!(post.imports[0].path, "src/ledger.py");
+    assert_eq!(post.imports[0].line, 1);
+    assert!(files["src/other.py"].mentions.is_empty());
+    assert!(files["src/ledger.py"].mentions[0].filename_only);
+    assert!(snapshot.graph.edges.is_empty());
+    assert!(snapshot.context.files.iter().all(|f| f.linked_docs == 0));
+    assert_eq!(
+        serde_json::to_value(snapshot).unwrap(),
+        serde_json::to_value(snapshot_for_repo(&repo.root).unwrap()).unwrap()
+    );
+
+    repo.write("tests/ledger.py", "def test_pay(): pass\n");
+    repo.write("src/post.py", "def refund(): pass\n");
+    let (_, changed) = snapshot_with_discovery(&repo.root).unwrap();
+    assert!(changed["src/ledger.py"].mentions.is_empty());
+    assert!(changed["src/post.py"].imports.is_empty());
+    assert_eq!(changed["src/post.py"].definitions[0].name, "refund");
+}
+
+#[test]
+fn module_navigation_requires_a_unique_indexed_target() {
+    let repo = Repo::new("module-navigation");
+    repo.write(
+        "ui/tsconfig.json",
+        r#"{"compilerOptions":{"paths":{"@/*":["./*"]}}}"#,
+    );
+    repo.write(
+        "ui/src/app.tsx",
+        "import { x } from '@/lib/x';\nimport './theme';\nimport './a';\nimport './theme.css';\n",
+    );
+    repo.write("ui/lib/x.ts", "export const x=1;");
+    repo.write("ui/src/theme.ts", "export const y=1;");
+    repo.write("ui/src/a.ts", "export const z=1;");
+    repo.write("ui/src/a/index.ts", "export const z=2;");
+    let (_, files) = crate::discovery::snapshot_with_discovery(&repo.root).unwrap();
+    let imports = &files["ui/src/app.tsx"].imports;
+    assert_eq!(imports.len(), 2);
+    assert_eq!(imports[0].path, "ui/lib/x.ts");
+    assert_eq!(imports[1].path, "ui/src/theme.ts");
+}

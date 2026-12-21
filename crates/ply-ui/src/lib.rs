@@ -7,6 +7,7 @@
 //! `ply ui`, and [`site`] writes it to a directory for `ply build`.
 
 pub mod context;
+pub mod discovery;
 pub mod fingerprint;
 pub mod history;
 pub mod render;

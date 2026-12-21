@@ -34,6 +34,7 @@ use walkdir::WalkDir;
 
 pub mod cache;
 pub mod comment;
+pub mod imports;
 pub mod lang;
 
 pub use cache::CacheConfig;
