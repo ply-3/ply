@@ -99,9 +99,10 @@ pub(crate) fn context_view(inputs: &Inputs<'_>, docs: &[DocView]) -> ContextView
     let doc_at: HashMap<&str, usize> = (docs.iter().enumerate())
         .map(|(at, doc)| (doc.id.as_str(), at))
         .collect();
-    let compile = |paths: &[String]| {
-        (inputs.kg).compile_context(inputs.root, paths, inputs.syms, inputs.cfg, None, None)
-    };
+    let mut compiler = inputs
+        .kg
+        .context_compiler(inputs.root, inputs.syms, inputs.cfg);
+    let mut compile = |paths: &[String]| compiler.compile(paths, None, None);
 
     let mut view = ContextView::default();
     let mut bundle_at: HashMap<String, usize> = HashMap::new();

@@ -22,7 +22,7 @@
 //! hold on every core.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{mpsc, Condvar, Mutex, OnceLock, PoisonError};
@@ -169,6 +169,8 @@ pub struct SymbolIndex {
     /// All symbols, sorted by file and line so that every run is deterministic.
     symbols: Vec<SymbolRecord>,
     by_short_name: HashMap<String, Vec<usize>>,
+    /// Distinct files with declarations, ordered by the spelling used by path_matches.
+    declaring_files: BTreeSet<String>,
     /// Every indexed file, in index order. A file can declare no symbol.
     files: Vec<PathBuf>,
     /// Count of unindexed source files, by extension.
@@ -355,6 +357,11 @@ impl SymbolIndex {
     fn finish(&mut self) {
         self.symbols
             .sort_by(|a, b| a.file.cmp(&b.file).then(a.line.cmp(&b.line)));
+        self.declaring_files = self
+            .symbols
+            .chunk_by(|a, b| a.file.as_os_str() == b.file.as_os_str())
+            .map(|group| forward_slashes(&group[0].file.to_string_lossy()).into_owned())
+            .collect();
         self.by_short_name.clear();
         for (idx, sym) in self.symbols.iter().enumerate() {
             self.by_short_name
@@ -488,14 +495,24 @@ impl SymbolIndex {
     }
 
     /// Whether a symbol is declared in the repo-relative file or directory
-    /// `path`. A snapshot asks this for every file, so it doesn't compare the
-    /// path with every symbol: they are sorted by file, and the first one at or
-    /// after `path` is in it if any is. Another spelling, such as `./src`, can
-    /// sort elsewhere, so a miss is checked against all of them.
+    /// `path`. Empty files are common in snapshots. Bound misses as well as
+    /// hits by looking up the exact name and then its descendants separately.
     pub fn has_symbol_in(&self, path: &str) -> bool {
-        let at = (self.symbols).partition_point(|s| s.file.as_path() < Path::new(path));
-        let found = |s: &SymbolRecord| path_matches(&s.file, path);
-        self.symbols.get(at).is_some_and(found) || self.symbols.iter().any(found)
+        let path = forward_slashes(path);
+        let query = path_query(&path);
+        match query {
+            "" => false,
+            "." => !self.declaring_files.is_empty(),
+            _ if self.declaring_files.contains(query) => true,
+            _ => {
+                // A sibling like src/a.rs can sort between src/a and src/a/b.rs.
+                let prefix = format!("{query}/");
+                self.declaring_files
+                    .range::<String, _>(&prefix..)
+                    .next()
+                    .is_some_and(|file| file.starts_with(&prefix))
+            }
+        }
     }
 
     /// The shortest anchor that names `symbol` and no other symbol of this
@@ -1197,23 +1214,23 @@ fn normalize_rel_path(path: &Path) -> String {
         .to_string()
 }
 
+#[cfg(test)]
+thread_local! {
+    static PATH_COMPARISONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 /// True when `file` is `query`, or when `query` is a directory that contains `file`.
 /// Both paths are repo-relative. A leading `./` on the query is ignored.
 ///
 /// A scan calls this for every symbol, so it copies neither path unless one
 /// holds a `\\`.
 pub fn path_matches(file: &Path, query: &str) -> bool {
+    #[cfg(test)]
+    PATH_COMPARISONS.set(PATH_COMPARISONS.get() + 1);
     let file = file.to_string_lossy();
     let file = forward_slashes(&file);
     let query = forward_slashes(query);
-    let trimmed = query.trim_end_matches('/');
-    if trimmed.is_empty() {
-        return false;
-    }
-    let mut query = trimmed;
-    while let Some(rest) = query.strip_prefix("./") {
-        query = rest;
-    }
+    let query = path_query(&query);
     if query == "." {
         return true;
     }
@@ -1221,6 +1238,10 @@ pub fn path_matches(file: &Path, query: &str) -> bool {
         return false;
     }
     (file.strip_prefix(query)).is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn path_query(path: &str) -> &str {
+    path.trim_end_matches('/').trim_start_matches("./")
 }
 
 fn forward_slashes(path: &str) -> Cow<'_, str> {
@@ -1235,7 +1256,7 @@ fn forward_slashes(path: &str) -> Cow<'_, str> {
 mod tests {
     use super::*;
 
-    /// `has_symbol_in` searches the sorted symbols, and `symbols_in_paths`
+    /// `has_symbol_in` searches declaring paths, and `symbols_in_paths`
     /// reads them all. A bundle's coverage depends on the answer, so they have
     /// to agree on files, folders, names that share a prefix, and spellings.
     #[test]
@@ -1257,6 +1278,12 @@ mod tests {
             "src/a.rs",
             "./src/a.rs",
             "src/a/b.rs",
+            "src/a/",
+            "././src/a/",
+            r"src\a\b.rs",
+            r".\src\a",
+            "./.",
+            "src//a",
             "src/ab",
             "src/empty.rs",
             "src/b",
@@ -1275,6 +1302,32 @@ mod tests {
         }
         assert!(found >= 10, "{found}");
         assert_eq!(index.files().len(), 5);
+    }
+
+    // Files such as re-export modules belong to the snapshot even when they
+    // declare nothing. A miss must not compare the path with every declaration.
+    #[test]
+    fn empty_files_do_not_scan_the_symbol_table() {
+        let source = (0..256)
+            .map(|i| format!("pub fn item{i}() {{}}\n"))
+            .collect::<String>();
+        let index = SymbolIndex::from_sources(&[
+            ("src/lib.rs", &source),
+            ("src/empty.rs", "pub use lib::*;"),
+            (r"sub\mod.rs", "pub fn run() {}"),
+        ])
+        .unwrap();
+        assert!(index.symbols().len() >= 256);
+        assert!(index.has_symbol_in("sub/mod.rs"));
+        assert!(index.has_symbol_in("sub"));
+        PATH_COMPARISONS.set(0);
+        for path in ["src/empty.rs", "./src/empty.rs", "src/no", "other/", "zzz"] {
+            assert!(!index.has_symbol_in(path));
+        }
+        assert!(
+            PATH_COMPARISONS.get() <= 5,
+            "a miss fell back to scanning symbols"
+        );
     }
 
     fn index(src: &str) -> SymbolIndex {

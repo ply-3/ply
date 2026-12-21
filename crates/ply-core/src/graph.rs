@@ -29,8 +29,8 @@ use walkdir::WalkDir;
 use crate::bundle::{omitted_line, slice_block, Printed, NO_OUTLINE, NO_SECTION, OVER_BUDGET};
 use crate::config::PlyConfig;
 use crate::config_diff::plain_root;
-use crate::links::{files_below, literal_segments, spelled, Files, Links};
-use crate::lock::{anchor_key, file_target, resolve_anchor, resolved_evidence, FileTarget};
+use crate::links::{files_below, literal_segments, Files, Links};
+use crate::lock::{anchor_key, resolve_anchor, FileAnchors};
 use crate::model::{AnchorKind, Authority, DocKind, DocStatus, Document, Evidence};
 use crate::parser::read_document;
 
@@ -581,10 +581,16 @@ impl KnowledgeGraph {
         &self,
         repo_root: &Path,
         target_paths: &[String],
-    ) -> Vec<Vec<String>> {
+        anchors: &FileAnchors<'_>,
+        files: &mut Files,
+    ) -> LinkTargets {
+        let real = target_paths
+            .iter()
+            .map(|path| anchors.target_path(path))
+            .collect();
         // What each target path stands for when a link's `code` is matched:
         // the path itself, or the files in it when it's a folder.
-        if self.links.is_empty() {
+        let mapped = if self.links.is_empty() {
             Vec::new()
         } else {
             (target_paths.iter())
@@ -593,7 +599,7 @@ impl KnowledgeGraph {
                     let full = repo_root.join(&path);
                     // Match existing targets with the spelling that ply check
                     // accepts. Context can also name a file yet to be created.
-                    if path != "." && full.exists() && !spelled(repo_root, &path) {
+                    if path != "." && full.exists() && !files.spelled(repo_root, &path) {
                         Vec::new()
                     } else if full.is_dir() {
                         files_below(repo_root, &path)
@@ -602,19 +608,20 @@ impl KnowledgeGraph {
                     }
                 })
                 .collect()
-        }
+        };
+        LinkTargets { real, mapped }
     }
 
     /// The same resolved anchors and declared mappings drive context coverage
     /// and the search path filter, before any ranking or budget is applied.
-    pub(crate) fn direct_links(
+    pub(crate) fn direct_links<'a>(
         &self,
-        repo_root: &Path,
-        doc: &Document,
+        anchors: &mut FileAnchors<'a>,
+        doc: &'a Document,
         syms: &SymbolIndex,
         target_paths: &[String],
         query: LinkQuery<'_>,
-        link_targets: &[Vec<String>],
+        link_targets: &LinkTargets,
     ) -> DirectLinks {
         let target_of = |i: usize| match query {
             LinkQuery::Context(indices) => indices[i],
@@ -653,19 +660,19 @@ impl KnowledgeGraph {
                 AnchorKind::File => {
                     // `path_matches` ignores a leading `./` only on its query.
                     let file = Path::new(anchor.target.trim_start_matches("./"));
+                    let resolved = anchors.get(&anchor.target);
                     let named: Vec<usize> = (target_paths.iter().enumerate())
-                        .filter(|(_, p)| {
-                            path_matches(file, p) || path_matches(Path::new(p), &anchor.target)
+                        .filter(|(i, p)| {
+                            path_matches(file, p)
+                                || path_matches(Path::new(p), &anchor.target)
+                                || resolved.matches(link_targets.real[*i].as_deref())
                         })
                         .map(|(i, _)| i)
                         .collect();
                     if !named.is_empty() {
                         // A target folder also matches the path of a file
                         // in it that is gone, and that anchor links nothing.
-                        let resolves = matches!(
-                            file_target(repo_root, &anchor.target),
-                            FileTarget::File(_) | FileTarget::Directory
-                        );
+                        let resolves = resolved.resolves();
                         // Context can surface a rule for a path a caller plans
                         // to create. A search filter requires an actual link.
                         if !resolves && matches!(query, LinkQuery::Search) {
@@ -700,7 +707,7 @@ impl KnowledgeGraph {
         // names a symbol or a file, and a link can name a whole folder.
         let mut globs: BTreeSet<&str> = BTreeSet::new();
         let mut sections: BTreeSet<usize> = BTreeSet::new();
-        for mapped in self.links.mapped(doc, link_targets) {
+        for mapped in self.links.mapped(doc, &link_targets.mapped) {
             linked_targets.insert(target_of(mapped.target));
             globs.insert(mapped.glob);
             sections.extend(mapped.section);
@@ -766,8 +773,57 @@ impl KnowledgeGraph {
         budget_override: Option<usize>,
         change: Option<&ChangeSelection>,
     ) -> CompiledContext {
+        self.context_compiler(repo_root, syms, cfg)
+            .compile(target_paths, budget_override, change)
+    }
+
+    /// Start a single pass over a fixed checkout, as for a UI snapshot.
+    /// Start a new pass after any change to the checkout.
+    pub fn context_compiler<'a>(
+        &'a self,
+        repo_root: &'a Path,
+        syms: &'a SymbolIndex,
+        cfg: &'a PlyConfig,
+    ) -> ContextCompiler<'a> {
+        ContextCompiler {
+            graph: self,
+            repo_root,
+            syms,
+            cfg,
+            files: Files::default(),
+            anchors: FileAnchors::new(repo_root),
+            evidence: HashMap::new(),
+            #[cfg(test)]
+            grades: 0,
+        }
+    }
+}
+
+/// Reuses only target-independent file checks and evidence for one snapshot.
+pub struct ContextCompiler<'a> {
+    graph: &'a KnowledgeGraph,
+    repo_root: &'a Path,
+    syms: &'a SymbolIndex,
+    cfg: &'a PlyConfig,
+    files: Files,
+    anchors: FileAnchors<'a>,
+    evidence: HashMap<&'a str, Evidence>,
+    #[cfg(test)]
+    grades: usize,
+}
+
+impl ContextCompiler<'_> {
+    /// Compile one bundle with its own coverage, ranking and token budget.
+    /// See [`KnowledgeGraph::compile_context`] for the selection rules.
+    pub fn compile(
+        &mut self,
+        target_paths: &[String],
+        budget_override: Option<usize>,
+        change: Option<&ChangeSelection>,
+    ) -> CompiledContext {
+        let (graph, repo_root, syms, cfg) = (self.graph, self.repo_root, self.syms, self.cfg);
         let budget = budget_override.unwrap_or(cfg.agent.default_token_budget);
-        let naive_repo_doc_tokens: usize = self.docs.values().map(|d| d.approx_tokens).sum();
+        let naive_repo_doc_tokens: usize = graph.docs.values().map(|d| d.approx_tokens).sum();
 
         struct Candidate<'a> {
             doc: &'a Document,
@@ -786,7 +842,7 @@ impl KnowledgeGraph {
             always: bool,
         }
 
-        let inactive_docs = self.effective_inactive_docs();
+        let inactive_docs = graph.effective_inactive_docs();
 
         let mut pruned_inactive_docs = 0usize;
         let mut excluded_docs = 0usize;
@@ -800,9 +856,10 @@ impl KnowledgeGraph {
         // The entry in `coverage.targets` for each path in `target_paths`.
         let mut target_of: Vec<usize> = Vec::new();
         let mut real_paths: Vec<PathBuf> = Vec::new();
-        for path in target_paths {
-            let full = repo_root.join(path);
-            let real = full.canonicalize().unwrap_or(full);
+        let link_targets =
+            graph.link_targets(repo_root, target_paths, &self.anchors, &mut self.files);
+        for (path, real) in target_paths.iter().zip(&link_targets.real) {
+            let real = real.clone().unwrap_or_else(|| repo_root.join(path));
             let at = (real_paths.iter().position(|p| *p == real)).unwrap_or_else(|| {
                 real_paths.push(real);
                 coverage.targets.push(TargetCoverage {
@@ -815,10 +872,8 @@ impl KnowledgeGraph {
             coverage.targets[at].indexed |= syms.has_symbol_in(path);
             target_of.push(at);
         }
-        let link_targets = self.link_targets(repo_root, target_paths);
-        let mut files = Files::default();
 
-        for doc in self.sorted_docs() {
+        for doc in graph.sorted_docs() {
             if inactive_docs.contains(doc.id.as_str()) {
                 pruned_inactive_docs += 1;
                 continue;
@@ -832,8 +887,8 @@ impl KnowledgeGraph {
                 keys,
                 sections,
                 tie,
-            } = self.direct_links(
-                repo_root,
+            } = graph.direct_links(
+                &mut self.anchors,
                 doc,
                 syms,
                 target_paths,
@@ -859,7 +914,13 @@ impl KnowledgeGraph {
                 .any(|k| k.eq_ignore_ascii_case(doc.kind.as_str()));
 
             let current = doc.status.is_current();
-            let evidence = resolved_evidence(repo_root, doc, syms);
+            let evidence = *self.evidence.entry(&doc.id).or_insert_with(|| {
+                #[cfg(test)]
+                {
+                    self.grades += 1;
+                }
+                self.anchors.evidence(doc, syms)
+            });
             if current {
                 coverage.current_docs += 1;
                 // An anchor that resolves ties the doc to code, which is what
@@ -867,7 +928,7 @@ impl KnowledgeGraph {
                 if linked_targets.is_empty()
                     && !always_include
                     && evidence == Evidence::Prose
-                    && !self.links.link_to_code(repo_root, doc, &mut files)
+                    && !graph.links.link_to_code(repo_root, doc, &mut self.files)
                 {
                     coverage.unlinked_docs += 1;
                 }
@@ -1098,6 +1159,11 @@ impl KnowledgeGraph {
         bundle.omitted = omitted;
         bundle
     }
+}
+
+pub(crate) struct LinkTargets {
+    real: Vec<Option<PathBuf>>,
+    mapped: Vec<Vec<String>>,
 }
 
 pub(crate) enum LinkQuery<'a> {
@@ -3088,6 +3154,62 @@ mod tests {
                 Some(budget),
                 None,
             )
+    }
+
+    /// A snapshot asks about every file, plus the shared bundle. A broad
+    /// mapping must not walk the tree again for each unrelated file.
+    #[test]
+    fn a_context_pass_checks_each_pattern_and_grades_each_doc_once() {
+        let root = std::env::temp_dir().join(format!("ply-context-pass-{}", std::process::id()));
+        std::fs::create_dir_all(root.join("src")).unwrap();
+        std::fs::write(root.join("src/billing.rs"), CODE).unwrap();
+        for i in 0..32 {
+            std::fs::write(root.join(format!("src/other{i}.rs")), "").unwrap();
+        }
+        let spec = doc("spec/pay", "spec", "", "Billing");
+        let rule = doc(
+            "spec/rule",
+            "spec",
+            "authority: binding\n",
+            "[[file:src/billing.rs]]",
+        );
+        let links = Links::parse(
+            r#"[[links]]
+doc = "docs/pay.md"
+code = ["src/missing*.rs", "src/bill*.rs"]
+"#,
+        )
+        .unwrap();
+        let kg = graph(&[("docs/pay.md", &spec), ("docs/rule.md", &rule)]).with_links(links);
+        let syms = SymbolIndex::from_sources(&[("src/billing.rs", CODE)]).unwrap();
+        let cfg = PlyConfig::default();
+        let mut pass = kg.context_compiler(&root, &syms, &cfg);
+        for i in 0..32 {
+            let ctx = pass.compile(&[format!("src/other{i}.rs")], None, None);
+            assert_eq!(ctx.coverage.unlinked_docs, 0);
+            assert_eq!(ctx.coverage.targets[0].linked_docs, 0);
+            assert!(ctx.slices.is_empty());
+        }
+        let paths = ["src/billing.rs".to_string()];
+        for budget in [1, 6000] {
+            let ctx = pass.compile(&paths, Some(budget), None);
+            assert_eq!(ctx.coverage.targets[0].linked_docs, 2);
+            assert_eq!(ctx.slices[0].evidence, Evidence::Anchored);
+            assert_eq!(ctx.slices.len(), if budget == 1 { 1 } else { 2 });
+            assert_eq!(ctx.over_budget, budget == 1);
+        }
+        assert_eq!(pass.compile(&[], None, None).coverage.unlinked_docs, 0);
+        assert_eq!(
+            pass.files.walks, 2,
+            "cache both positive and negative matches"
+        );
+        assert_eq!(pass.grades, 2);
+
+        // Another pass on this same graph must observe both changed facts.
+        std::fs::remove_file(root.join("src/billing.rs")).unwrap();
+        let next = kg.compile_context(&root, &[], &syms, &cfg, None, None);
+        assert_eq!(next.coverage.unlinked_docs, 2);
+        std::fs::remove_dir_all(root).unwrap();
     }
 
     /// A doc with no anchor, with a short rule section and a long one that

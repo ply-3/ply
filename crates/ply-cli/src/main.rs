@@ -446,6 +446,12 @@ fn exit_code(passed: bool) -> ExitCode {
 }
 
 fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
+    // A scoped ack copies every unselected record from the ledger, and every ack
+    // hashes the docs and the code. Another writer must not replace the ledger
+    // between those reads and our rename, or its newer records are lost.
+    let writer = (!dry_run)
+        .then(|| ply_core::lock_checkout(root))
+        .transpose()?;
     let cfg = PlyConfig::load_or_default(root)?;
     let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
     let syms = SymbolIndex::build_from_repo(root, &cfg.project.code)?;
@@ -499,6 +505,7 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
         }
     } else {
         let lock_path = write_lock_atomic(root, &lock)?;
+        drop(writer);
         println!(
             "updated {} ({} binding docs, {} anchors locked)",
             lock_path.display(),
@@ -4129,6 +4136,8 @@ mod tests {
         let link = targets(&["link.rs"]);
         let same_file_twice = targets(&["link.rs", "src/real/pay.rs"]);
         let real_path_first = targets(&["src/real/pay.rs", "link.rs"]);
+        // The alias-only doc also applies to the real file and its folders.
+        let real_file = targets(&["src/real/pay.rs"]);
         let folder_link = targets(&["src/ln"]);
         // A folder and a file in it are two targets.
         let folder_and_file = targets(&["src", "src/real/pay.rs"]);
@@ -4136,12 +4145,13 @@ mod tests {
         assert_eq!(link, [("link.rs".to_string(), 3, true)]);
         assert_eq!(same_file_twice, link);
         assert_eq!(real_path_first, [("src/real/pay.rs".to_string(), 3, true)]);
-        assert_eq!(folder_link, [("src/ln".to_string(), 2, true)]);
+        assert_eq!(real_file, real_path_first);
+        assert_eq!(folder_link, [("src/ln".to_string(), 3, true)]);
         assert_eq!(
             folder_and_file,
             [
-                ("src".to_string(), 2, true),
-                ("src/real/pay.rs".to_string(), 2, true)
+                ("src".to_string(), 3, true),
+                ("src/real/pay.rs".to_string(), 3, true)
             ]
         );
     }

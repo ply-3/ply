@@ -22,7 +22,7 @@ pub mod sources;
 pub mod tracked;
 pub mod verify;
 
-pub use atomic_write::write_atomic;
+pub use atomic_write::{lock_checkout, write_atomic};
 pub use bundle::why as format_relevance;
 pub use code_roots::{init_code_roots, other_source_folders, root_source_files};
 pub use config::PlyConfig;

@@ -23,7 +23,8 @@
 //! doc and each anchor has one record, and [`parse_lock`] refuses a lock that
 //! holds more than one for the same key: see [`DuplicateRecord`].
 
-use std::collections::BTreeMap;
+use std::cell::OnceCell;
+use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::fs;
 use std::ops::RangeInclusive;
@@ -409,6 +410,20 @@ pub enum FileTarget {
 /// the same commit; a link that leaves would hash a file that the commit does
 /// not contain.
 pub fn file_target(repo_root: &Path, target: &str) -> FileTarget {
+    match file_path(repo_root, target, &OnceCell::new()).and_then(|path| file_bytes(&path)) {
+        Ok(Some(bytes)) => FileTarget::File(file_content_hash(&bytes)),
+        Ok(None) => FileTarget::Directory,
+        Err(failure) => failure,
+    }
+}
+
+/// The checked identity of a file anchor, without reading its contents.
+/// Path filters need this even for files unrelated to the query.
+fn file_path(
+    repo_root: &Path,
+    target: &str,
+    canonical_root: &OnceCell<std::io::Result<PathBuf>>,
+) -> Result<PathBuf, FileTarget> {
     let rel = Path::new(target);
     if rel.is_absolute()
         || rel.components().any(|c| {
@@ -418,25 +433,29 @@ pub fn file_target(repo_root: &Path, target: &str) -> FileTarget {
             )
         })
     {
-        return FileTarget::Outside;
+        return Err(FileTarget::Outside);
     }
     let path = match repo_root.join(rel).canonicalize() {
         Ok(path) => path,
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return FileTarget::Missing,
-        Err(err) => return FileTarget::Unreadable(err.to_string()),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Err(FileTarget::Missing),
+        Err(err) => return Err(FileTarget::Unreadable(err.to_string())),
     };
-    match repo_root.canonicalize() {
-        Ok(root) if path.starts_with(&root) => {}
-        Ok(_) => return FileTarget::Outside,
-        Err(err) => return FileTarget::Unreadable(err.to_string()),
+    match canonical_root.get_or_init(|| repo_root.canonicalize()) {
+        Ok(root) if path.starts_with(root) => Ok(path),
+        Ok(_) => Err(FileTarget::Outside),
+        Err(err) => Err(FileTarget::Unreadable(err.to_string())),
     }
+}
+
+/// A directory resolves but has no bytes to hash. Evidence needs the
+/// same readability check as the ledger, without computing a digest.
+fn file_bytes(path: &Path) -> Result<Option<Vec<u8>>, FileTarget> {
     if path.is_dir() {
-        return FileTarget::Directory;
+        return Ok(None);
     }
-    match fs::read(&path) {
-        Ok(bytes) => FileTarget::File(file_content_hash(&bytes)),
-        Err(err) => FileTarget::Unreadable(err.to_string()),
-    }
+    fs::read(path)
+        .map(Some)
+        .map_err(|err| FileTarget::Unreadable(err.to_string()))
 }
 
 /// Hashes a file's bytes for a `[[file:...]]` anchor. A CRLF line ending is
@@ -476,51 +495,117 @@ pub fn resolve_anchor<'a>(syms: &'a SymbolIndex, anchor: &Anchor) -> Resolution<
 /// anchor counts only when [`file_target`] finds a file or a directory under
 /// `repo_root`, so a doc that cites a deleted file is not reported as anchored.
 pub fn resolved_evidence(repo_root: &Path, doc: &Document, syms: &SymbolIndex) -> Evidence {
-    doc.anchors
-        .iter()
-        .map(|a| anchor_evidence(repo_root, a, syms))
-        .max()
-        .unwrap_or(Evidence::Prose)
+    FileAnchors::new(repo_root).evidence(doc, syms)
+}
+
+/// Cache both successful and failed resolutions for one query or snapshot.
+/// A path filter can reject an unrelated anchor without reading the file.
+pub(crate) struct FileAnchors<'a> {
+    root: &'a Path,
+    canonical_root: OnceCell<std::io::Result<PathBuf>>,
+    paths: HashMap<&'a str, FileAnchor>,
+}
+
+pub(crate) struct FileAnchor {
+    path: Option<PathBuf>,
+    resolves: OnceCell<bool>,
+}
+
+impl FileAnchor {
+    pub(crate) fn resolves(&self) -> bool {
+        *self
+            .resolves
+            .get_or_init(|| self.path.as_ref().is_some_and(|p| file_bytes(p).is_ok()))
+    }
+
+    /// Compare paths by component, so a target folder also finds anchors
+    /// below it and an anchored folder covers the files inside it.
+    pub(crate) fn matches(&self, target: Option<&Path>) -> bool {
+        self.path
+            .as_deref()
+            .zip(target)
+            .is_some_and(|(file, target)| {
+                (file.starts_with(target) || target.starts_with(file)) && self.resolves()
+            })
+    }
+}
+
+impl<'a> FileAnchors<'a> {
+    pub(crate) fn new(root: &'a Path) -> Self {
+        Self {
+            root,
+            canonical_root: OnceCell::new(),
+            paths: HashMap::new(),
+        }
+    }
+
+    pub(crate) fn target_path(&self, target: &str) -> Option<PathBuf> {
+        file_path(self.root, target, &self.canonical_root).ok()
+    }
+
+    pub(crate) fn get(&mut self, target: &'a str) -> &FileAnchor {
+        self.paths.entry(target).or_insert_with(|| FileAnchor {
+            path: file_path(self.root, target, &self.canonical_root).ok(),
+            resolves: OnceCell::new(),
+        })
+    }
+
+    pub(crate) fn evidence(&mut self, doc: &'a Document, syms: &SymbolIndex) -> Evidence {
+        doc.anchors
+            .iter()
+            .map(|a| self.anchor_evidence(a, syms))
+            .max()
+            .unwrap_or(Evidence::Prose)
+    }
+
+    fn anchor_evidence(&mut self, anchor: &'a Anchor, syms: &SymbolIndex) -> Evidence {
+        match anchor.kind {
+            AnchorKind::Doc | AnchorKind::Ext | AnchorKind::Route => Evidence::Prose,
+            AnchorKind::Sym | AnchorKind::Test | AnchorKind::Proto | AnchorKind::Table
+                if !matches!(resolve_anchor(syms, anchor), Resolution::Unique(_)) =>
+            {
+                Evidence::Prose
+            }
+            AnchorKind::File if !self.get(&anchor.target).resolves() => Evidence::Prose,
+            AnchorKind::Test => Evidence::Tested,
+            _ => Evidence::Anchored,
+        }
+    }
 }
 
 /// Use the same resolution rules for document evidence and individual
 /// examples in the overview. Unsupported kinds provide no code evidence.
 pub(crate) fn anchor_evidence(root: &Path, anchor: &Anchor, syms: &SymbolIndex) -> Evidence {
-    match anchor.kind {
-        AnchorKind::Doc | AnchorKind::Ext | AnchorKind::Route => Evidence::Prose,
-        AnchorKind::Sym | AnchorKind::Test | AnchorKind::Proto | AnchorKind::Table
-            if !matches!(resolve_anchor(syms, anchor), Resolution::Unique(_)) =>
-        {
-            Evidence::Prose
-        }
-        AnchorKind::File
-            if !matches!(
-                file_target(root, &anchor.target),
-                FileTarget::File(_) | FileTarget::Directory
-            ) =>
-        {
-            Evidence::Prose
-        }
-        AnchorKind::Test => Evidence::Tested,
-        _ => Evidence::Anchored,
-    }
+    FileAnchors::new(root).anchor_evidence(anchor, syms)
 }
 
 /// Hashes what a doc claims: its text, and the fields that decide how much
 /// weight the text carries (kind, status, authority, `superseded_by`,
-/// `supersedes`, `export`, and `version`). Whitespace runs are collapsed, so
-/// rewrapping a paragraph is not an intent change.
+/// `supersedes`, `export`, and `version`). Prose can be rewrapped, but the
+/// whitespace of a code block can decide what a rule requires.
 pub fn doc_text_hash(doc: &Document) -> String {
     let mut hasher = Sha256::new();
     hasher.update(doc.kind.as_str().as_bytes());
     hasher.update(format!("|{:?}|{:?}|", doc.status, doc.authority).as_bytes());
-    // Generated view text is left out: a machine rewrites it on every code
-    // change. A body with no generated region hashes exactly as before.
-    let body = crate::render::hashable_body(&doc.body)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
-    hasher.update(body.as_bytes());
+    let body = crate::render::hashable_body(&doc.body);
+    let mut text = String::with_capacity(body.len());
+    for (line, literal) in crate::rule_edit::body_lines(&body) {
+        if literal {
+            // Prose never contributes a newline. Delimit each literal line
+            // so that even a blank line or a change from prose is visible.
+            text.push('\n');
+            text.push_str(line);
+            text.push('\n');
+        } else {
+            for word in line.split_whitespace() {
+                if !text.is_empty() && !text.ends_with('\n') {
+                    text.push(' ');
+                }
+                text.push_str(word);
+            }
+        }
+    }
+    hasher.update(text.as_bytes());
     // Supersession removes a doc from every context bundle, so it is part of
     // what the doc claims. It is hashed only when set, which leaves the hash of
     // every other doc as it was.
@@ -1112,7 +1197,7 @@ mod tests {
                 ),
             ],
             [
-                ("doc-2".to_string(), "efdde53b01939def".to_string()),
+                ("doc-3".to_string(), "15465d7758f73a81".to_string()),
                 ("file-1".to_string(), "751845db6dbb17e2".to_string()),
             ]
         );
