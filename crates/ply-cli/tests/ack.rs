@@ -65,23 +65,40 @@ mod ack {
         fs::remove_dir_all(root).unwrap();
     }
 
-    /// An ack that waits for another writer must record the text that it finds
-    /// afterwards. Hashes of the text from before the wait would replace the
+    /// An ack that waits for another writer must record the text and the code
+    /// that it finds afterwards. Hashes from before the wait would replace the
     /// acknowledgment that the other writer made.
     #[test]
     fn an_ack_that_waits_keeps_the_acknowledgment_it_waited_for() {
         let root = std::env::temp_dir().join(format!("ply-ack-waits-{}", std::process::id()));
         fs::create_dir_all(root.join("docs")).unwrap();
-        let rule = |prose: &str| {
-            let text = format!("---\nid: rule\nkind: invariant\n---\n# Rule\n\n{prose}\n");
+        fs::create_dir_all(root.join("src")).unwrap();
+        let doc = |prose: &str| {
+            let text =
+                format!("---\nid: rule\nkind: invariant\n---\n# Rule\n\n[[sym:run]] {prose}\n");
             fs::write(root.join("docs/rule.md"), text).unwrap();
         };
+        let code = |body: &str| {
+            fs::write(
+                root.join("src/lib.rs"),
+                format!("pub fn run() {{ {body} }}\n"),
+            )
+            .unwrap();
+        };
         let ledger = root.join(ply_core::LOCK_PATH);
-        rule("new");
+        doc("new");
+        code("new()");
         ply_ack(&root, &[]);
         let newer = fs::read(&ledger).unwrap();
-        for args in [&[][..], &["rule"]] {
-            rule("old");
+        // The other writer changes the doc, then the code.
+        for (args, prose, body) in [
+            (&[][..], "old", "new()"),
+            (&["rule"], "old", "new()"),
+            (&[], "new", "old()"),
+            (&["rule"], "new", "old()"),
+        ] {
+            doc(prose);
+            code(body);
             ply_ack(&root, &[]);
             assert_ne!(fs::read(&ledger).unwrap(), newer);
 
@@ -97,12 +114,58 @@ mod ack {
             // Long enough for an ack that reads before it waits to do so.
             std::thread::sleep(std::time::Duration::from_secs(1));
             assert!(waiting.try_wait().unwrap().is_none(), "ack didn't wait");
-            rule("new");
+            doc("new");
+            code("new()");
             fs::write(&ledger, &newer).unwrap();
             drop(other);
             assert!(waiting.wait().unwrap().success());
             assert_eq!(fs::read(&ledger).unwrap(), newer, "{args:?}");
         }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    /// The next writer copies the ledger that it finds when it gets the lock,
+    /// so an ack must replace the ledger before it lets go.
+    #[cfg(unix)]
+    #[test]
+    fn an_ack_writes_the_ledger_before_it_releases_the_lock() {
+        let root = std::env::temp_dir().join(format!("ply-ack-releases-{}", std::process::id()));
+        fs::create_dir_all(root.join("docs")).unwrap();
+        let edit = |prose: &str| {
+            for n in 0..128 {
+                let text = format!("---\nid: rule{n}\nkind: invariant\n---\n# Rule\n\n{prose}\n");
+                fs::write(root.join(format!("docs/rule{n}.md")), text).unwrap();
+            }
+        };
+        let ledger = root.join(ply_core::LOCK_PATH);
+        edit("new");
+        ply_ack(&root, &[]);
+        let newer = fs::read(&ledger).unwrap();
+        edit("old");
+        ply_ack(&root, &[]);
+        assert_ne!(fs::read(&ledger).unwrap(), newer);
+        edit("new");
+
+        let mut ack = Command::new(env!("CARGO_BIN_EXE_ply"))
+            .arg("--root")
+            .arg(&root)
+            .arg("ack")
+            .stdout(std::process::Stdio::null())
+            .spawn()
+            .unwrap();
+        let probe = fs::File::open(&root).unwrap();
+        while probe.try_lock().is_ok() {
+            probe.unlock().unwrap();
+            if ack.try_wait().unwrap().is_some() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_micros(200));
+        }
+        let next = ply_core::lock_checkout(&root).unwrap();
+        let found = fs::read(&ledger).unwrap();
+        drop(next);
+        assert!(ack.wait().unwrap().success());
+        assert_eq!(found, newer);
         fs::remove_dir_all(root).unwrap();
     }
 
