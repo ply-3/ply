@@ -55,13 +55,14 @@ const PLAIN: &str = "---\nkind: invariant\n---\n# Billing\n\nEvery charge needs 
 /// Prose wrapped in markers that no query owns.
 const ORPHAN: &str = "---\nkind: invariant\n---\n# Billing\n\n<!-- ply:generated begin: edit the query above, then run ply render -->\n\nRefunds are never automatic.\n\n<!-- ply:generated end -->\n";
 
-/// The hash exclusion must leave every doc without a paired region exactly as
-/// it was, or every binding doc in every repository reports
-/// `W_INTENT_CHANGED` on upgrade. The literals are what `doc_text_hash`
-/// returned on `main` at d09d14f, before generated views existed.
+/// Prose without paired regions still hashes as it did before generated
+/// views. Since doc-3 a code block also keeps its literal whitespace.
 #[test]
 fn doc_without_a_region_keeps_its_main_hash() {
-    assert_eq!(hash(PLAIN), "a0007d21ce8ff7ca");
+    let prose = PLAIN.split_once("```rust").unwrap().0;
+    assert_eq!(hash(prose), "c05e3de39fed64fb");
+    // A marker inside a fence is part of the example.
+    assert_ne!(hash(PLAIN), hash(&PLAIN.replace("inside", "  inside")));
     // Markers that pair with no query exclude nothing: wrapping prose in
     // comments must not hide it from the intent hash.
     assert_eq!(hash(ORPHAN), "895e8529fc73f397");
@@ -129,6 +130,89 @@ fn render_keeps_crlf_line_endings() {
         first.rendered
     );
     assert!(!fx.render(&first.rendered).unwrap().changed());
+}
+
+/// An editor can save a later document while Ply writes the earlier ones.
+/// Even a same-length edit must survive, and a deleted doc must stay gone.
+#[test]
+fn render_preserves_a_concurrent_save_and_reports_earlier_writes() {
+    let root = std::env::temp_dir().join(format!("ply-save-{}", std::process::id()));
+    let docs = root.join("docs");
+    fs::create_dir_all(&docs).unwrap();
+    let raw = query_doc("symbols(path=src)", "Trailing prose.\n");
+    let edited = raw.replace("fixed", "final");
+    let paths = ["docs/a.md", "docs/b.md", "docs/c.md"];
+    let fx = fixture_with_docs(
+        &[("src/billing.rs", CODE)],
+        &paths.map(|p| (p, raw.as_str())),
+    );
+    let mut cx = fx.cx();
+    cx.root = &root;
+    let second = root.join(paths[1]);
+    for save in ["in-place", "rename", "delete"] {
+        for path in paths {
+            fs::write(root.join(path), &raw).unwrap();
+        }
+        let plan = render_repo(&cx).unwrap();
+        assert!(plan.errors.is_empty());
+        assert_eq!(plan.docs.len(), 3);
+        match save {
+            "delete" => fs::remove_file(&second).unwrap(),
+            "rename" => {
+                let tmp = docs.join("editor.tmp");
+                fs::write(&tmp, &edited).unwrap();
+                fs::rename(tmp, &second).unwrap();
+            }
+            _ => fs::write(&second, &edited).unwrap(),
+        }
+
+        let error = write_rendered(&root, &plan).unwrap_err().to_string();
+        assert!(
+            error.contains("b.md") && error.contains("already written") && error.contains("a.md"),
+            "{error}"
+        );
+        assert_eq!(
+            fs::read(root.join(paths[0])).unwrap(),
+            plan.docs[0].rendered.as_bytes()
+        );
+        if save == "delete" {
+            assert!(!second.exists());
+        } else {
+            assert_eq!(fs::read(&second).unwrap(), edited.as_bytes());
+        }
+        assert_eq!(fs::read(root.join(paths[2])).unwrap(), raw.as_bytes());
+        assert_eq!(
+            fs::read_dir(&docs).unwrap().count(),
+            if save == "delete" { 2 } else { 3 }
+        );
+    }
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn only_one_render_can_replace_the_same_original() {
+    let root = std::env::temp_dir().join(format!("ply-renders-{}", std::process::id()));
+    fs::create_dir_all(root.join("docs")).unwrap();
+    let raw = query_doc("symbols(path=src)", "");
+    let doc = billing().render(&raw).unwrap();
+    let path = root.join(&doc.path);
+    fs::write(&path, &raw).unwrap();
+    let plan = RepoRender {
+        docs: vec![doc],
+        errors: vec![],
+    };
+    let ready = std::sync::Barrier::new(2);
+    let render = || {
+        ready.wait();
+        write_rendered(&root, &plan)
+    };
+    let [a, b] = std::thread::scope(|scope| {
+        let other = scope.spawn(render);
+        [render(), other.join().unwrap()]
+    });
+    assert_ne!(a.is_ok(), b.is_ok(), "{a:?} {b:?}");
+    assert_eq!(fs::read(path).unwrap(), plan.docs[0].rendered.as_bytes());
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]

@@ -20,6 +20,51 @@ mod ack {
         String::from_utf8(out.stdout).unwrap()
     }
 
+    /// Each scoped ack must carry forward the other writer's acknowledged
+    /// records while leaving an unrelated edit pending review.
+    #[test]
+    fn concurrent_scoped_acks_match_serial_execution() {
+        let root = std::env::temp_dir().join(format!("ply-ack-writers-{}", std::process::id()));
+        fs::create_dir_all(root.join("docs")).unwrap();
+        fs::create_dir_all(root.join("src")).unwrap();
+        fs::write(root.join("src/lib.rs"), "pub fn run() {}\n").unwrap();
+        let rule = |id: &str, prose: &str| {
+            let text = format!("---\nid: {id}\nkind: invariant\nstatus: active\nauthority: binding\n---\n# Rule {id}\n\n[[sym:run]] {prose}\n");
+            fs::write(root.join(format!("docs/{id}.md")), text).unwrap();
+        };
+        for n in 0..128 {
+            rule(&format!("rule{n}"), "old");
+        }
+        ply_ack(&root, &["--dry-run"]);
+        assert!(!root.join(".ply").exists());
+        ply_ack(&root, &[]);
+        let ledger = root.join(ply_core::LOCK_PATH);
+        let before = fs::read(&ledger).unwrap();
+        for id in ["rule0", "rule1", "rule2"] {
+            rule(id, "edited");
+        }
+        ply_ack(&root, &["rule0"]);
+        let first = fs::read(&ledger).unwrap();
+        ply_ack(&root, &["rule1"]);
+        let serial = fs::read(&ledger).unwrap();
+        assert_ne!(before, first);
+        assert_ne!(first, serial);
+        assert!(ply_ack(&root, &["--dry-run"]).contains("rule2"));
+
+        fs::write(&ledger, before).unwrap();
+        let ready = std::sync::Barrier::new(2);
+        let ack = |id| {
+            ready.wait();
+            ply_ack(&root, &[id]);
+        };
+        std::thread::scope(|scope| {
+            scope.spawn(|| ack("rule0"));
+            ack("rule1");
+        });
+        assert_eq!(fs::read(ledger).unwrap(), serial);
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn ack_keeps_the_lock_private_and_inside_the_repository() {

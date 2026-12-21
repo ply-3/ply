@@ -11,9 +11,10 @@
 //! nothing to the lock. Nothing here knows the layout of any tool: an entry
 //! names docs by path.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::ffi::{OsStr, OsString};
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
@@ -266,13 +267,17 @@ fn inside(repo_root: &Path, rel: impl AsRef<Path>) -> bool {
 /// system that ignores case, a path in another case names the file too, and
 /// no target path has that spelling, so the link would match a file here and
 /// no target in `ply context`.
-pub(crate) fn spelled(repo_root: &Path, rel: &str) -> bool {
+fn spelled(repo_root: &Path, rel: &str) -> bool {
+    listed_path(repo_root, rel, |dir, part| {
+        fs::read_dir(dir)
+            .is_ok_and(|entries| (entries.flatten()).any(|entry| entry.file_name() == part))
+    })
+}
+
+fn listed_path(repo_root: &Path, rel: &str, mut listed: impl FnMut(&Path, &OsStr) -> bool) -> bool {
     let mut dir = repo_root.to_path_buf();
     for part in rel.split('/').filter(|part| !part.is_empty()) {
-        let listed = fs::read_dir(&dir).is_ok_and(|entries| {
-            (entries.flatten()).any(|entry| entry.file_name().to_str() == Some(part))
-        });
-        if !listed {
+        if !listed(&dir, OsStr::new(part)) {
             return false;
         }
         dir.push(part);
@@ -280,23 +285,40 @@ pub(crate) fn spelled(repo_root: &Path, rel: &str) -> bool {
     true
 }
 
-/// The files of the repository that each glob matches, read once for each
-/// glob. Folders that the doc walk skips, such as `.git` and `node_modules`,
-/// are skipped here too, unless the glob names one before its first wildcard.
+/// Whether each glob matches any file. A snapshot needs only one bit per
+/// pattern, even if many broad patterns match the same set of files.
 #[derive(Default)]
 pub(crate) struct Files {
-    by_glob: HashMap<String, Vec<String>>,
+    by_glob: HashMap<String, bool>,
+    listings: HashMap<PathBuf, HashSet<OsString>>,
+    #[cfg(test)]
+    pub(crate) walks: usize,
 }
 
 impl Files {
-    fn of(&mut self, repo_root: &Path, glob: &str) -> &[String] {
-        self.by_glob
-            .entry(glob.to_string())
-            .or_insert_with(|| files_matching(repo_root, glob))
+    /// Indexed targets often share a folder. Listing it once per target
+    /// makes checking the spelling of every name quadratic in its size.
+    pub(crate) fn spelled(&mut self, repo_root: &Path, rel: &str) -> bool {
+        listed_path(repo_root, rel, |dir, part| {
+            self.listings
+                .entry(dir.to_path_buf())
+                .or_insert_with(|| {
+                    fs::read_dir(dir)
+                        .map(|entries| entries.flatten().map(|entry| entry.file_name()).collect())
+                        .unwrap_or_default()
+                })
+                .contains(part)
+        })
     }
 
     pub(crate) fn any(&mut self, repo_root: &Path, glob: &str) -> bool {
-        !self.of(repo_root, glob).is_empty()
+        *self.by_glob.entry(glob.to_string()).or_insert_with(|| {
+            #[cfg(test)]
+            {
+                self.walks += 1;
+            }
+            !files_matching(repo_root, glob).is_empty()
+        })
     }
 }
 
@@ -506,7 +528,7 @@ pub fn removed_links(repo_root: &Path, base: &Links, kg: &KnowledgeGraph) -> Vec
     let live: Vec<&Document> = (kg.sorted_docs().into_iter())
         .filter(|d| !inactive.contains(d.id.as_str()))
         .collect();
-    let mut files = Files::default();
+    let mut files = HashMap::new();
     let mut out = Vec::new();
     for link in base.entries() {
         let mut losses: Vec<Loss> = Vec::new();
@@ -517,7 +539,12 @@ pub fn removed_links(repo_root: &Path, base: &Links, kg: &KnowledgeGraph) -> Vec
             let now: Vec<&String> = kg.links.of(doc).flat_map(|l| &l.code).collect();
             let lost: BTreeSet<String> = (link.code.iter())
                 .filter(|glob| !now.contains(glob))
-                .flat_map(|glob| files.of(repo_root, glob).to_vec())
+                .flat_map(|glob| {
+                    files
+                        .entry(glob)
+                        .or_insert_with(|| files_matching(repo_root, glob))
+                        .clone()
+                })
                 .filter(|file| !now.iter().any(|glob| glob_matches(glob, file)))
                 .collect();
             if !lost.is_empty() {

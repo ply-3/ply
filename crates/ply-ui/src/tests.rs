@@ -390,6 +390,66 @@ fn snapshot_bundle_parts_join_to_the_cli_bundle() {
     assert!(!json.contains("Ledger text."), "{json}");
 }
 
+/// Cache lifetime ends with the snapshot. Losing a file can change both
+/// the evidence on a shared rule and whether a mapped doc is linked.
+#[test]
+fn snapshot_rechecks_file_evidence_and_globs_on_rebuild() {
+    let repo = context_fixture("context-refresh");
+    repo.write("src/b.rs", "pub fn b() {}\n");
+    repo.write("data/policy.json", "{}");
+    repo.write(
+        "docs/policy.md",
+        &doc(
+            "inv/policy",
+            "invariant",
+            "active",
+            "[[file:data/policy.json]]",
+        ),
+    );
+    repo.write(
+        "docs/extra.md",
+        &doc("spec/extra", "spec", "active", "Extra"),
+    );
+    repo.write(
+        ".ply/links.toml",
+        "[[links]]\ndoc='docs/extra.md'\ncode=['data/*.json']\n",
+    );
+    for expected in [ply_core::Evidence::Anchored, ply_core::Evidence::Prose] {
+        let snap = snapshot_for_repo(&repo.root).unwrap();
+        let cfg = PlyConfig::load_or_default(&repo.root).unwrap();
+        let kg = KnowledgeGraph::build_from_repo(&repo.root, &cfg).unwrap();
+        let syms = SymbolIndex::build_from_repo(&repo.root, &cfg.project.code).unwrap();
+        let mut shared = BTreeSet::new();
+        for file in &snap.context.files {
+            let targets = if file.linked_docs == 0 {
+                shared.insert(file.bundle);
+                vec![]
+            } else {
+                vec![file.path.clone()]
+            };
+            let cli = kg.compile_context(&repo.root, &targets, &syms, &cfg, None, None);
+            let bundle = &snap.context.bundles[file.bundle];
+            assert_eq!(snap.bundle_markdown(file.bundle), Some(cli.markdown()));
+            assert_eq!(bundle.tokens_used, cli.tokens_used);
+            assert_eq!(bundle.over_budget, cli.over_budget);
+            let policy = bundle
+                .slices
+                .iter()
+                .find(|s| s.doc_id == "inv/policy")
+                .unwrap();
+            assert_eq!(policy.evidence, expected);
+            assert_eq!(
+                cli.coverage.unlinked_docs,
+                usize::from(expected == ply_core::Evidence::Prose)
+            );
+        }
+        assert_eq!(shared.len(), 1);
+        if expected == ply_core::Evidence::Anchored {
+            fs::remove_file(repo.root.join("data/policy.json")).unwrap();
+        }
+    }
+}
+
 /// A large repository has thousands of files that no doc mentions. They all
 /// get the same docs, so they share one bundle.
 #[test]

@@ -12,7 +12,7 @@ use serde::Serialize;
 
 use crate::graph::{is_excluded, LinkQuery};
 use crate::links::Files;
-use crate::lock::resolved_evidence;
+use crate::lock::FileAnchors;
 use crate::parser::DocOutline;
 use crate::query::SCHEMA_VERSION;
 use crate::{
@@ -287,7 +287,8 @@ impl Search {
         let inactive = graph.effective_inactive_docs();
         let syms = symbols_for_anchors(root, cfg, &graph)?;
         let mut files = Files::default();
-        let link_targets = graph.link_targets(root, targets);
+        let mut anchors = FileAnchors::new(root);
+        let link_targets = graph.link_targets(root, targets, &anchors, &mut files);
         let mut searched_docs = 0;
         let mut unlinked_docs = 0;
         let mut ranked = Vec::new();
@@ -302,15 +303,21 @@ impl Search {
             }
             let mut relevance = Vec::new();
             if !targets.is_empty() {
-                let links =
-                    graph.direct_links(root, doc, &syms, targets, LinkQuery::Search, &link_targets);
+                let links = graph.direct_links(
+                    &mut anchors,
+                    doc,
+                    &syms,
+                    targets,
+                    LinkQuery::Search,
+                    &link_targets,
+                );
                 if links.linked_targets.is_empty() {
                     continue;
                 }
                 relevance = links.relevance;
             }
             searched_docs += 1;
-            let evidence = resolved_evidence(root, doc, &syms);
+            let evidence = anchors.evidence(doc, &syms);
             if targets.is_empty()
                 && evidence == Evidence::Prose
                 && !graph.links.link_to_code(root, doc, &mut files)

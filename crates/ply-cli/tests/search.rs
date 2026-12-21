@@ -170,6 +170,59 @@ mod search {
         assert_eq!(repo.search(&["auth"])["unlinked_docs"], 0);
     }
 
+    /// A rule written against an in-repository alias also governs edits
+    /// made through the real file. Equal bytes in a different file do not.
+    #[cfg(unix)]
+    #[test]
+    fn file_anchor_aliases_reach_context_and_filtered_search_once() {
+        use std::os::unix::fs::symlink;
+
+        let repo = Repo::new("file-anchor-alias");
+        repo.write("src/login.rs", "pub fn login() {}");
+        repo.write("src2/copy.rs", "pub fn login() {}");
+        symlink("src/login.rs", repo.0.join("alias.rs")).unwrap();
+        repo.write(
+            "docs/rule.md",
+            "---\nid: spec/auth\nkind: spec\nstatus: active\nauthority: binding\n---\nAuth policy [[file:alias.rs]]",
+        );
+        for paths in [
+            &["--for", "src/login.rs"][..],
+            &["--for", "alias.rs"],
+            &["--for", "src"],
+            &["--for", "src/login.rs", "--for", "alias.rs"],
+        ] {
+            let out = Command::new(env!("CARGO_BIN_EXE_ply"))
+                .arg("--root")
+                .arg(&repo.0)
+                .args(["context", "--json", "--budget", "1"])
+                .args(paths)
+                .env("PLY_NO_CACHE", "1")
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            let bundle: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let targets = bundle["coverage"]["targets"].as_array().unwrap();
+            assert_eq!(targets.len(), 1);
+            assert_eq!(targets[0]["linked_docs"], 1);
+            assert_eq!(bundle["over_budget"], true);
+            assert_eq!(bundle["slices"].as_array().unwrap().len(), 1);
+            assert_eq!(bundle["slices"][0]["reason"], "anchors file `alias.rs`");
+        }
+        for path in ["alias.rs", "src/login.rs", "src"] {
+            let out = repo.search(&["auth", "--for", path]);
+            assert_eq!(out["view"]["matched"], 1, "{path}");
+            assert_eq!(out["results"][0]["relevance"][0]["detail"], "file:alias.rs");
+        }
+        assert_eq!(
+            repo.search(&["auth", "--for", "src2/copy.rs"])["searched_docs"],
+            0
+        );
+    }
+
     /// On a case-insensitive filesystem, the caller can spell the path
     /// just like a stale mapping. That can't turn it into a real link.
     #[test]

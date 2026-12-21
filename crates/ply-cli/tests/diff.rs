@@ -96,6 +96,120 @@ mod diff {
 
     const PRIVACY: &str = "---\nid: inv/privacy\nkind: invariant\nowners: [\"sec\"]\n---\n# Privacy\n\nNever log secrets.\n";
 
+    /// Moving a key out of its mapping changes the example without changing
+    /// a word. Acknowledgment clears drift but reviewers still need the edit.
+    #[test]
+    fn both_gates_and_the_report_see_code_indentation() {
+        let path = "docs/privacy.md";
+        let rule = format!("{PRIVACY}\n```yaml\ncheckout:\n  retries: 3\n```\n");
+        let root = repo("code-indent", &[(path, &rule)]);
+        stdout(&root, &["ack"]);
+        commit(&root);
+
+        let gate = ["diff", "HEAD", "--fail-on", "binding"];
+        let check = ["check", "--strict"];
+        let rewrapped = rule
+            .replace("Never log", "Never\nlog")
+            .replace('\n', "\r\n");
+        write(&root, path, &rewrapped);
+        stdout(&root, &check);
+        stdout(&root, &gate);
+
+        let moved = rule.replace("  retries", "retries");
+        write(&root, path, &moved);
+        let failed = ply(&root, &check);
+        assert_eq!(failed.status.code(), Some(1), "{failed:?}");
+        assert!(String::from_utf8_lossy(&failed.stderr).contains("W_INTENT_CHANGED"));
+        assert_eq!(ply(&root, &gate).status.code(), Some(3));
+
+        let edits = || {
+            let raw = stdout(&root, &["diff", "HEAD", "--format", "json"]);
+            let report: Value = serde_json::from_str(&raw).unwrap();
+            let target = root.join("summary.md");
+            let md = stdout(
+                &root,
+                &[
+                    "diff",
+                    "HEAD",
+                    "--format",
+                    "markdown",
+                    "--summary-out",
+                    target.to_str().unwrap(),
+                ],
+            );
+            let summary = fs::read_to_string(target).unwrap();
+            for text in [&md, &summary] {
+                assert!(
+                    text.contains("<del>··retries: 3</del><br><ins><b>retries: 3</b></ins>"),
+                    "{text}"
+                );
+            }
+            report["rule_edits"][0]["passages"].clone()
+        };
+        let before = edits();
+        assert_eq!(
+            before,
+            json!([{"line": 12, "before": "  retries: 3", "after": "retries: 3"}])
+        );
+        write(&root, path, &moved.replace("Never", "Sometimes"));
+        let mixed = edits();
+        assert_eq!(mixed[0]["after"], "Sometimes log secrets.");
+        assert_eq!(mixed[1], before[0]);
+
+        stdout(&root, &["ack"]);
+        stdout(&root, &check);
+        stdout(&root, &gate);
+        assert_eq!(edits(), mixed);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A doc-2 hash cannot say whether indentation changed. Equal hashes
+    /// still pass, while differences stay uncertain until the next ack.
+    #[test]
+    fn a_doc_hash_upgrade_does_not_claim_drift() {
+        let path = "docs/privacy.md";
+        let root = repo("doc-upgrade", &[(path, PRIVACY)]);
+        let old_lock = |hash: &str| {
+            let record = json!({"doc": "inv/privacy", "rules": "doc-2", "text": hash});
+            write(
+                &root,
+                ".ply/anchors.lock",
+                &format!("{{\"ply_lock\":5}}\n{record}\n"),
+            );
+        };
+        old_lock("0ded8601790aabdf");
+        stdout(&root, &["check", "--strict"]);
+        let rule = format!("{PRIVACY}\n```yaml\ncheckout:\n  retries: 3\n```\n");
+        write(&root, path, &rule);
+        old_lock("3a6f3e50cc164ccb");
+        commit(&root);
+        let check = ply(&root, &["check", "--strict"]);
+        let why = String::from_utf8_lossy(&check.stderr);
+        assert_eq!(check.status.code(), Some(1), "{why}");
+        assert!(
+            why.contains("W_HASH_RULES_CHANGED") && !why.contains("W_INTENT_CHANGED"),
+            "{why}"
+        );
+        assert_eq!(
+            ply(&root, &["diff", "HEAD", "--fail-on", "binding"])
+                .status
+                .code(),
+            Some(3)
+        );
+
+        stdout(&root, &["ack"]);
+        stdout(&root, &["check", "--strict"]);
+        let raw = stdout(&root, &["diff", "HEAD", "--format", "json"]);
+        let report: Value = serde_json::from_str(&raw).unwrap();
+        assert_eq!(
+            report["acknowledged"]["rehashed"][0]["doc"], "inv/privacy",
+            "{report}"
+        );
+        assert_eq!(report["acknowledged"]["intent_changed"], json!([]));
+        assert_eq!(report["rule_edits"][0]["passages"], json!([]));
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     /// Git scans the whole working tree to detect renames. Counting files,
     /// checking retirements and looking for moved code must share that scan.
     #[test]

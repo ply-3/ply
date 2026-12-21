@@ -2165,7 +2165,7 @@ fn render_rule_edits_section(
         let mut chunk = format!("\n{}\n", rule_edit_title(kg, edit, opts));
         let mut shown = 0usize;
         for passage in &edit.passages {
-            let label = if passage.after.trim().is_empty() {
+            let label = if passage.after.is_empty() {
                 format!("Removed from line {}", passage.line)
             } else {
                 format!("Line {}", passage.line)

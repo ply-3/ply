@@ -7,6 +7,48 @@ use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
+use anyhow::Context;
+
+/// Serializes Ply writers in one checkout until the returned handle is dropped.
+/// The lock must survive replacement of every document and the ledger itself.
+///
+/// # Errors
+///
+/// Returns an error if the checkout can't be locked. Never proceed unlocked.
+pub fn lock_checkout(root: &Path) -> anyhow::Result<File> {
+    let file = checkout_handle(root)
+        .with_context(|| format!("failed to open {} for locking", root.display()))?;
+    file.lock()
+        .with_context(|| format!("failed to lock {} for writing", root.display()))?;
+    Ok(file)
+}
+
+// The directory itself is stable even on the first ack or in a linked worktree.
+#[cfg(unix)]
+fn checkout_handle(root: &Path) -> io::Result<File> {
+    File::open(root)
+}
+
+// Windows can't lock a directory. Keep an empty file outside the checkout
+// and never unlink it: another writer may already be waiting on its handle.
+#[cfg(not(unix))]
+fn checkout_handle(root: &Path) -> io::Result<File> {
+    let root = root.canonicalize()?;
+    let dir = std::env::temp_dir().canonicalize()?;
+    if dir.starts_with(&root) {
+        return Err(io::Error::other(
+            "temporary directory is inside the checkout",
+        ));
+    }
+    let key = crate::sha256_short(&root.to_string_lossy());
+    OpenOptions::new()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(dir.join(format!("ply-{key}.lock")))
+}
+
 /// Replaces `root/relative` in a single rename. The parent must already
 /// exist and resolve inside `root`. A link at the destination is replaced
 /// itself, so a checkout cannot redirect a write through that link.
@@ -19,6 +61,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 /// Returns an error if the parent is outside the root or the file cannot
 /// be written or replaced.
 pub fn write_atomic(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()> {
+    replace_atomic(root, relative, bytes, None)
+}
+
+/// With an expected original, the caller must hold the checkout lock.
+/// Editors that don't take the lock can still race the final rename.
+pub(crate) fn replace_atomic(
+    root: &Path,
+    relative: &Path,
+    bytes: &[u8],
+    original: Option<&[u8]>,
+) -> io::Result<()> {
     let name = relative.file_name().ok_or(ErrorKind::InvalidInput)?;
     let root = root.canonicalize()?;
     let parent = root
@@ -37,7 +90,11 @@ pub fn write_atomic(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()
         Err(e) => return Err(e),
     };
     static NEXT: AtomicU64 = AtomicU64::new(0);
-    let (tmp, mut file) = create_temp(&destination, existing.is_some(), &NEXT)?;
+    let (tmp, mut file) = create_temp(
+        &destination,
+        existing.is_some() || original.is_some(),
+        &NEXT,
+    )?;
     let written = file.write_all(bytes).and_then(|()| {
         if let Some(meta) = existing.filter(|m| m.is_file()) {
             let permissions = meta.permissions();
@@ -49,7 +106,35 @@ pub fn write_atomic(root: &Path, relative: &Path, bytes: &[u8]) -> io::Result<()
         Ok(())
     });
     drop(file);
-    let result = written.and_then(|()| fs::rename(&tmp, destination));
+    let result = written.and_then(|()| {
+        if let Some(expected) = original {
+            // An editor may have replaced the file with a link since the
+            // graph was built. Check containment again before reading.
+            let current = match destination.canonicalize() {
+                Err(e) if e.kind() == ErrorKind::NotFound => {
+                    return Err(io::Error::new(
+                        ErrorKind::NotFound,
+                        "document removed since rendering began",
+                    ));
+                }
+                result => result?,
+            };
+            if !current.starts_with(&root) {
+                return Err(io::Error::new(
+                    ErrorKind::PermissionDenied,
+                    "document now links outside the output root",
+                ));
+            }
+            let meta = current.metadata()?;
+            if !meta.is_file()
+                || meta.len() != expected.len() as u64
+                || fs::read(current)? != expected
+            {
+                return Err(io::Error::other("document changed since rendering began"));
+            }
+        }
+        fs::rename(&tmp, destination)
+    });
     if result.is_err() {
         // Only clean up a path we created, never a collision.
         let _ = fs::remove_file(tmp);
@@ -122,6 +207,25 @@ mod tests {
         assert!(write_atomic(&dir, Path::new("taken"), b"private").is_err());
         assert!(dir.join("taken").is_dir());
         assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn matching_bytes_outside_the_checkout_cannot_authorize_replacement() {
+        let dir = directory("outside");
+        let root = dir.join("repo");
+        fs::create_dir(&root).unwrap();
+        let outside = dir.join("other.md");
+        fs::write(&outside, b"old").unwrap();
+        let path = Path::new("doc.md");
+        std::os::unix::fs::symlink(&outside, root.join(path)).unwrap();
+        let writer = lock_checkout(&root).unwrap();
+        let err = replace_atomic(&root, path, b"new", Some(b"old")).unwrap_err();
+        drop(writer);
+        assert_eq!(err.kind(), ErrorKind::PermissionDenied);
+        assert_eq!(fs::read_link(root.join(path)).unwrap(), outside);
+        assert_eq!(fs::read_dir(&root).unwrap().count(), 1);
         fs::remove_dir_all(dir).unwrap();
     }
 

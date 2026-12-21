@@ -1089,7 +1089,8 @@ pub fn render_repo(cx: &ViewContext<'_>) -> Result<RepoRender> {
 ///
 /// # Errors
 ///
-/// Returns an error when `render` has errors or a write fails.
+/// Returns an error when `render` has errors, a document changed or disappeared
+/// since it was read, or a write fails. Lists any earlier writes on failure.
 pub fn write_rendered(root: &Path, render: &RepoRender) -> Result<Vec<PathBuf>> {
     if let Some(first) = render.errors.first() {
         anyhow::bail!(
@@ -1097,10 +1098,33 @@ pub fn write_rendered(root: &Path, render: &RepoRender) -> Result<Vec<PathBuf>> 
             render.errors.len()
         );
     }
-    let mut written = Vec::new();
+    let mut written: Vec<PathBuf> = Vec::new();
+    if render.is_clean() {
+        return Ok(written);
+    }
+    let _writer = crate::lock_checkout(root)?;
     for doc in render.docs.iter().filter(|d| d.changed()) {
-        crate::write_atomic(root, &doc.path, doc.rendered.as_bytes())
-            .with_context(|| format!("failed to replace {}", root.join(&doc.path).display()))?;
+        crate::atomic_write::replace_atomic(
+            root,
+            &doc.path,
+            doc.rendered.as_bytes(),
+            Some(doc.original.as_bytes()),
+        )
+        .with_context(|| {
+            let path = root.join(&doc.path);
+            if written.is_empty() {
+                return format!("failed to replace {}", path.display());
+            }
+            let earlier = written
+                .iter()
+                .map(|p| p.display().to_string())
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!(
+                "failed to replace {} (already written: {earlier})",
+                path.display()
+            )
+        })?;
         written.push(doc.path.clone());
     }
     Ok(written)

@@ -449,6 +449,11 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
     let cfg = PlyConfig::load_or_default(root)?;
     let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
     let syms = SymbolIndex::build_from_repo(root, &cfg.project.code)?;
+    // A scoped ack copies every unselected record from this read. Another
+    // writer must not replace the ledger between the read and our rename.
+    let writer = (!dry_run)
+        .then(|| ply_core::lock_checkout(root))
+        .transpose()?;
     let previous = load_lock(root)?;
     if let LockState::Loaded(prev) = &previous {
         // Writing this build's hashes over a newer build's would report drift
@@ -499,6 +504,7 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
         }
     } else {
         let lock_path = write_lock_atomic(root, &lock)?;
+        drop(writer);
         println!(
             "updated {} ({} binding docs, {} anchors locked)",
             lock_path.display(),

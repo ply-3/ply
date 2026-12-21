@@ -299,7 +299,7 @@ fn declares_binding(yaml: &str) -> bool {
 
 /// The text of a doc's YAML block, if it has one, the body after it, and the
 /// number of lines before the body.
-fn frontmatter_block(raw: &str) -> (Option<&str>, &str, usize) {
+pub(crate) fn frontmatter_block(raw: &str) -> (Option<&str>, &str, usize) {
     let normalized = raw.strip_prefix('\u{feff}').unwrap_or(raw);
     let Some(rest) = normalized
         .strip_prefix("---\n")
