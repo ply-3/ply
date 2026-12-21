@@ -27,7 +27,7 @@ use crate::context::{context_view, ContextView};
 use crate::history::{
     find_acknowledged_file, find_acknowledged_symbol, head_commit, slice_lines, AckSearch,
 };
-use crate::render::{render_markdown, RenderContext};
+use crate::render::{escape, render_markdown, RenderContext};
 
 /// How many changes to an anchored file the acknowledged-version search reads.
 pub const DEFAULT_SEARCH_DEPTH: usize = 50;
@@ -325,7 +325,10 @@ pub struct Inputs<'a> {
 /// snapshot. With no `ply.toml`, it reads the code roots that `ply init` would
 /// write, so that a repository shows its code before anyone configures Ply.
 /// The root `README.md` is a doc there only if Ply can read it as one: nobody
-/// chose it as a doc, so its frontmatter can be for another tool.
+/// chose it as a doc, so its frontmatter can be for another tool. Without a
+/// configuration, a string in a non-binding doc's `supersedes` field is shown
+/// as a plain-text note. Only lists can link documents. A foreign status
+/// header that cannot be parsed stays visible in the archive.
 ///
 /// # Errors
 ///
@@ -333,10 +336,10 @@ pub struct Inputs<'a> {
 /// as `ply check` does.
 pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
     let mut cfg = PlyConfig::load_or_init(root)?;
-    let kg = match KnowledgeGraph::build_from_repo(root, &cfg) {
+    let (kg, mut notes) = match KnowledgeGraph::for_snapshot(root, &cfg) {
         Err(_) if !root.join("ply.toml").exists() => {
             cfg.project.docs.retain(|doc| doc != "README.md");
-            KnowledgeGraph::build_from_repo(root, &cfg)?
+            KnowledgeGraph::for_snapshot(root, &cfg)?
         }
         built => built?,
     };
@@ -349,7 +352,7 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
     };
     let lock = load_lock(root)?;
     let report = verify(root, &kg, &syms, &lock, &cfg);
-    Ok(build_snapshot(&Inputs {
+    let mut snapshot = build_snapshot(&Inputs {
         root,
         cfg: &cfg,
         kg: &kg,
@@ -358,7 +361,19 @@ pub fn snapshot_for_repo(root: &Path) -> Result<Snapshot> {
         lock: &lock,
         report: &report,
         search_depth: DEFAULT_SEARCH_DEPTH,
-    }))
+    });
+    for doc in &mut snapshot.docs {
+        if let Some(note) = notes.remove(&doc.id) {
+            doc.html.insert_str(
+                0,
+                &format!(
+                    "<p><strong>Source note</strong></p><pre>{}</pre>\n",
+                    escape(&note)
+                ),
+            );
+        }
+    }
+    Ok(snapshot)
 }
 
 /// The state of each `(doc ID, anchor key)`: the most severe diagnostic on it.

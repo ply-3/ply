@@ -151,6 +151,101 @@ fn a_doc_in_an_unconfigured_repository_finds_its_code() {
     assert_eq!((snap.counts.errors, snap.counts.anchors_verified), (0, 1));
 }
 
+/// A human explanation is neither an instruction to retire a decision nor
+/// Markdown to execute. Keep it visible without changing the source or body.
+#[test]
+fn a_snapshot_shows_a_supersedes_sentence_without_inventing_a_link() {
+    let repo = Repo::new("supersedes-note");
+    let text = "---\nid: adr/new\nkind: adr\nstatus: accepted\nsupersedes: |\n  Earlier guidance [[adr/old]]\n  <img src=x> & [text](https://example.org)\n---\n# Decision\n";
+    repo.write("docs/new.md", text);
+    repo.write(
+        "docs/old.md",
+        &doc("adr/old", "adr", "accepted", "Earlier."),
+    );
+    repo.write("src/a.rs", "pub fn pay() {}\n");
+    let snapshot = snapshot_for_repo(&repo.root).unwrap();
+    let new = snapshot.docs.iter().find(|d| d.id == "adr/new").unwrap();
+    assert_eq!(new.markdown, text);
+    assert_eq!(new.status, ply_core::DocStatus::Accepted);
+    assert_eq!(new.title, "Decision");
+    assert!(new.html.contains("Earlier guidance [[adr/old]]"));
+    assert!(new.html.contains("&lt;img src=x&gt; &amp;"));
+    assert!(!new.html.contains("<a ") && !new.html.contains("<img"));
+    assert!(snapshot.graph.edges.is_empty());
+    assert!(snapshot.docs.iter().all(|d| !d.inactive));
+    assert_eq!(snapshot.context.files.len(), 1);
+    assert!(snapshot.generated.is_some());
+    assert!(KnowledgeGraph::build_from_repo(&repo.root, &PlyConfig::default()).is_err());
+    repo.write("ply.toml", CONFIG);
+    assert!(snapshot_for_repo(&repo.root).is_err());
+}
+
+#[test]
+fn only_a_list_supersedes_an_existing_decision() {
+    let repo = Repo::new("supersedes-id");
+    repo.write(
+        "docs/old.md",
+        &doc("adr/old", "adr", "accepted", "Earlier."),
+    );
+    for (field, retires) in [("adr/old", false), ("[adr/old]", true)] {
+        repo.write(
+            "docs/new.md",
+            &format!(
+                "---\nid: adr/new\nkind: adr\nstatus: accepted\nsupersedes: {field}\n---\n# New\n"
+            ),
+        );
+        let snapshot = snapshot_for_repo(&repo.root).unwrap();
+        let old = snapshot.docs.iter().find(|d| d.id == "adr/old").unwrap();
+        assert_eq!(old.inactive, retires);
+        assert_eq!(snapshot.graph.edges.len(), usize::from(retires));
+    }
+}
+
+#[test]
+fn a_supersedes_note_cannot_hide_an_invalid_or_binding_doc() {
+    let repo = Repo::new("invalid-note");
+    for yaml in [
+        "supersedes: old\nkind: contract",
+        "supersedes: old\nauthority: binding",
+        "supersedes: old\nstatus: typo",
+        "status: paused\ncategory: other\nkind: invariant",
+        "status: paused\ncategory: other\nauthority: binding",
+        "status: paused\ncategory: other\nid: spec/test",
+        "status: paused\ncategory: other\nsupersedes: [adr/a]",
+        "status: paused\nstatus: draft\ncategory: other",
+        "supersedes: old\ntags: text",
+        "supersedes: old\nsupersedes: [adr/b]",
+        "supersedes: {doc: old}",
+        "supersedes: 123",
+        "supersedes: [unterminated",
+        &format!("supersedes: '{}'", "[".repeat(1025)),
+    ] {
+        repo.write("docs/a.md", &format!("---\n{yaml}\n---\n# A\n"));
+        assert!(snapshot_for_repo(&repo.root).is_err(), "{yaml}");
+    }
+}
+
+#[test]
+fn foreign_status_stays_visible_but_cannot_instruct_an_agent() {
+    let repo = Repo::new("foreign-status");
+    repo.write("src/a.rs", "pub fn pay() {}\n");
+    for other in ["category: demo", "summary: review: <script>"] {
+        let text =
+            format!("---\nstatus: paused\n{other}\nsupersedes:\n---\n# Guide\n[[file:src/a.rs]]\n");
+        repo.write("docs/guide.md", &text);
+        let snap = snapshot_for_repo(&repo.root).unwrap();
+        let guide = &snap.docs[0];
+        assert!(guide.inactive);
+        assert_eq!(guide.markdown, text);
+        assert!(guide.html.contains("status: paused"));
+        assert!(!guide.html.contains("<script>"));
+        let bundle = &snap.context.bundles[snap.context.files[0].bundle];
+        assert!(bundle.slices.is_empty());
+    }
+    repo.write("ply.toml", CONFIG);
+    assert!(snapshot_for_repo(&repo.root).is_err());
+}
+
 /// Nobody chose the README as a doc. A README whose frontmatter is for
 /// another tool, as on Hugging Face, must not take the whole page away.
 #[cfg(unix)]
