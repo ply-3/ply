@@ -4,10 +4,9 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 
 ## Unreleased
 
-- **Review code examples in binding docs on upgrade.** The new `doc-3` rule preserves whitespace in Markdown code blocks. Older locks cannot tell whether indentation changed. If `ply check` reports `W_HASH_RULES_CHANGED`, review the affected examples against the last acknowledged revision before running `ply ack`. Upgrade the CLI and CI together. Prose reflow still passes.
+- **Review code examples in binding docs on upgrade.** The new `doc-3` rule preserves whitespace in Markdown code blocks. Older locks cannot tell whether indentation changed. Compare code examples with the last acknowledged revision before running `ply ack`, even if `W_HASH_RULES_CHANGED` is absent. An indented block converted to prose can still match an older hash. Upgrade the CLI and CI together. Prose reflow still passes.
 - **Concurrent edits.** `ply render` now stops if a destination changed since Ply read it and reports any files already written. Concurrent `ply ack` commands serialize their ledger updates.
 - **File coverage.** `ply context` and `ply search --for` find a file anchor through either spelling of an in-repository symlink. Snapshots reuse file evidence and glob checks and avoid full symbol scans for files without declarations.
-
 - **Ply skips files that a tool wrote**: Ply doesn't parse a source file larger than 4 MiB, a JavaScript file whose name ends in `.min.js`, `.min.mjs`, or `.min.cjs`, or a JavaScript file with a line longer than 10,000 bytes. `ply check` lists each one with the reason in `N_UNREADABLE_SOURCES`, as it does for a file that took too long to parse. In 0.2.0, Ply parsed minified bundles of any size. If a doc anchors a symbol in such a file, the anchor is broken: anchor the source that the file was built from. A `file` anchor still tracks it.
 
 ## 0.2.0 (2026-12-19)

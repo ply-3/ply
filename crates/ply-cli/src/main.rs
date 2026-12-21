@@ -4135,6 +4135,8 @@ mod tests {
         let link = targets(&["link.rs"]);
         let same_file_twice = targets(&["link.rs", "src/real/pay.rs"]);
         let real_path_first = targets(&["src/real/pay.rs", "link.rs"]);
+        // The alias-only doc also applies to the real file and its folders.
+        let real_file = targets(&["src/real/pay.rs"]);
         let folder_link = targets(&["src/ln"]);
         // A folder and a file in it are two targets.
         let folder_and_file = targets(&["src", "src/real/pay.rs"]);
@@ -4142,12 +4144,13 @@ mod tests {
         assert_eq!(link, [("link.rs".to_string(), 3, true)]);
         assert_eq!(same_file_twice, link);
         assert_eq!(real_path_first, [("src/real/pay.rs".to_string(), 3, true)]);
-        assert_eq!(folder_link, [("src/ln".to_string(), 2, true)]);
+        assert_eq!(real_file, real_path_first);
+        assert_eq!(folder_link, [("src/ln".to_string(), 3, true)]);
         assert_eq!(
             folder_and_file,
             [
-                ("src".to_string(), 2, true),
-                ("src/real/pay.rs".to_string(), 2, true)
+                ("src".to_string(), 3, true),
+                ("src/real/pay.rs".to_string(), 3, true)
             ]
         );
     }

@@ -268,9 +268,10 @@ pub(crate) fn mark_words(passage: &Passage) -> String {
     // A word diff cannot show these edits. Retain the line layout when
     // splitting into words would lose spacing, or all words are unchanged.
     let loses_spacing = |text: &str| {
-        text.lines().any(|line| {
-            line.is_empty() || line.trim() != line || line.contains("  ") || line.contains('\t')
-        })
+        text.ends_with('\n')
+            || text.lines().any(|line| {
+                line.is_empty() || line.trim() != line || line.contains("  ") || line.contains('\t')
+            })
     };
     if loses_spacing(&passage.before)
         || loses_spacing(&passage.after)
@@ -400,6 +401,7 @@ mod tests {
         };
         let between = |old: &str, new: &str| RuleEdit::between("a", "a.md", Some(old), Some(new));
         for (body, from, to, visible) in [
+            ("~~~\nold\n~~~", "old", "new\n", "new<br>↵"),
             ("~~~\na b\n~~~", "a b", "a  b", "a··b"),
             ("    one\n    two", "    two", "      two", "······two"),
             ("> ```\n> x\n> ```", "> x", "> \tx", "→x"),
