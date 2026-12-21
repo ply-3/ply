@@ -223,6 +223,30 @@ mod search {
         );
     }
 
+    /// A rule on a linked folder governs each file in the folder, whichever
+    /// path the edit goes through, and no file next to the folder.
+    #[cfg(unix)]
+    #[test]
+    fn an_anchor_on_a_linked_folder_reaches_the_files_inside_it() {
+        let repo = Repo::new("folder-anchor-alias");
+        repo.write("src/auth/login.rs", "pub fn login() {}");
+        repo.write("src/other.rs", "pub fn other() {}");
+        std::os::unix::fs::symlink("src/auth", repo.0.join("alias")).unwrap();
+        repo.write(
+            "docs/rule.md",
+            "---\nid: spec/auth\nkind: spec\nstatus: active\n---\nAuth policy [[file:alias]]",
+        );
+        for (path, matched) in [
+            ("src/auth/login.rs", 1),
+            ("alias/login.rs", 1),
+            ("src/auth", 1),
+            ("src/other.rs", 0),
+        ] {
+            let out = repo.search(&["auth", "--for", path]);
+            assert_eq!(out["view"]["matched"], matched, "{path}");
+        }
+    }
+
     /// On a case-insensitive filesystem, the caller can spell the path
     /// just like a stale mapping. That can't turn it into a real link.
     #[test]
