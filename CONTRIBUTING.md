@@ -17,6 +17,8 @@ To build Ply and run its checks, install the following tools:
 
 ## Make a change
 
+Use the [founding principle](docs/adrs/008-founding-principle.md) when proposing or reviewing a change. What can someone do on a first run? How can they check the result and control their data? What will a teammate learn when the code changes again?
+
 1. Before you edit a file in `crates/`, read the docs that govern it:
 
    ```bash

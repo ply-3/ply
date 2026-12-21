@@ -9,6 +9,8 @@ tags: ["roadmap"]
 
 # Roadmap
 
+The [founding principle](adrs/008-founding-principle.md) guides what we build and how we review it.
+
 This page lists what Ply shipped, what comes next and what gates it, later work, failure modes to guard against, and what is out of scope. See the [latest release](https://github.com/ply-3/ply/releases/latest). Other version labels name milestones, not releases.
 
 The [Roadmap tab](https://ply-3.github.io/ply/docs/#/roadmap) of the docs site shows this page with each step's title, built from `main`.
