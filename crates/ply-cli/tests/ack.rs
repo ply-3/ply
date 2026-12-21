@@ -65,6 +65,47 @@ mod ack {
         fs::remove_dir_all(root).unwrap();
     }
 
+    /// An ack that waits for another writer must record the text that it finds
+    /// afterwards. Hashes of the text from before the wait would replace the
+    /// acknowledgment that the other writer made.
+    #[test]
+    fn an_ack_that_waits_keeps_the_acknowledgment_it_waited_for() {
+        let root = std::env::temp_dir().join(format!("ply-ack-waits-{}", std::process::id()));
+        fs::create_dir_all(root.join("docs")).unwrap();
+        let rule = |prose: &str| {
+            let text = format!("---\nid: rule\nkind: invariant\n---\n# Rule\n\n{prose}\n");
+            fs::write(root.join("docs/rule.md"), text).unwrap();
+        };
+        let ledger = root.join(ply_core::LOCK_PATH);
+        rule("new");
+        ply_ack(&root, &[]);
+        let newer = fs::read(&ledger).unwrap();
+        for args in [&[][..], &["rule"]] {
+            rule("old");
+            ply_ack(&root, &[]);
+            assert_ne!(fs::read(&ledger).unwrap(), newer);
+
+            let other = ply_core::lock_checkout(&root).unwrap();
+            let mut waiting = Command::new(env!("CARGO_BIN_EXE_ply"))
+                .arg("--root")
+                .arg(&root)
+                .arg("ack")
+                .args(args)
+                .stdout(std::process::Stdio::null())
+                .spawn()
+                .unwrap();
+            // Long enough for an ack that reads before it waits to do so.
+            std::thread::sleep(std::time::Duration::from_secs(1));
+            assert!(waiting.try_wait().unwrap().is_none(), "ack didn't wait");
+            rule("new");
+            fs::write(&ledger, &newer).unwrap();
+            drop(other);
+            assert!(waiting.wait().unwrap().success());
+            assert_eq!(fs::read(&ledger).unwrap(), newer, "{args:?}");
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn ack_keeps_the_lock_private_and_inside_the_repository() {

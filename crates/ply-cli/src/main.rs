@@ -446,14 +446,15 @@ fn exit_code(passed: bool) -> ExitCode {
 }
 
 fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
-    let cfg = PlyConfig::load_or_default(root)?;
-    let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
-    let syms = SymbolIndex::build_from_repo(root, &cfg.project.code)?;
-    // A scoped ack copies every unselected record from this read. Another
-    // writer must not replace the ledger between the read and our rename.
+    // A scoped ack copies every unselected record from the ledger, and every ack
+    // hashes the docs and the code. Another writer must not replace the ledger
+    // between those reads and our rename, or its newer records are lost.
     let writer = (!dry_run)
         .then(|| ply_core::lock_checkout(root))
         .transpose()?;
+    let cfg = PlyConfig::load_or_default(root)?;
+    let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
+    let syms = SymbolIndex::build_from_repo(root, &cfg.project.code)?;
     let previous = load_lock(root)?;
     if let LockState::Loaded(prev) = &previous {
         // Writing this build's hashes over a newer build's would report drift
