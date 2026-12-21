@@ -95,6 +95,7 @@
 {"bind":"spec/v0.2.x-java","anchor":"sym:Comments","symbol":"ply_ast::comment::Comments","sig":"7555574e5d54a158","body":"e345db9308124507","rules":"rust-1","src":"f267a3fd418fae6e"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:Language","symbol":"ply_ast::lang::Language","sig":"6c2937938a02a15d","body":"374f338954bafd00","rules":"rust-1","src":"246d273defe1a6a6"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:Normalization","symbol":"ply_ast::lang::Normalization","sig":"7f3bdc5a82cf7b91","body":"e45970998117df42","rules":"rust-1","src":"704195f7258744ee"}
+{"bind":"spec/v0.2.x-java","anchor":"sym:SKIPPED_DIRS","symbol":"ply_ast::SKIPPED_DIRS","sig":"7b411af57a1f3c3b","body":"7b411af57a1f3c3b","rules":"rust-1","src":"896333228c9695a7"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:Structure","symbol":"ply_ast::lang::Structure","sig":"1471174995157127","body":"1142c984428f4999","rules":"rust-1","src":"1d7e9e7317c7627e"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:SymbolIndex::resolve","symbol":"ply_ast::SymbolIndex::resolve","sig":"829d60c71672615b","body":"87ec9c46544fc993","rules":"rust-1","src":"5cafc9fcd08b77e2"}
 {"bind":"spec/v0.2.x-java","anchor":"sym:UNSUPPORTED_EXTENSIONS","symbol":"ply_ast::UNSUPPORTED_EXTENSIONS","sig":"623afbca63a1c1ef","body":"623afbca63a1c1ef","rules":"rust-1","src":"07550f94dcba867e"}
