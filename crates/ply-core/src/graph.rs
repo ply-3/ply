@@ -32,7 +32,7 @@ use crate::config_diff::plain_root;
 use crate::links::{files_below, literal_segments, spelled, Files, Links};
 use crate::lock::{anchor_key, file_target, resolve_anchor, resolved_evidence, FileTarget};
 use crate::model::{AnchorKind, Authority, DocKind, DocStatus, Document, Evidence};
-use crate::parser::parse_document_with;
+use crate::parser::read_document;
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum GraphNode {
@@ -296,13 +296,41 @@ impl KnowledgeGraph {
     /// itself into a check, a context bundle, or a published `ply build`. A
     /// `.ply/links.toml` that doesn't parse is an error too.
     pub fn build_from_repo(repo_root: &Path, cfg: &PlyConfig) -> Result<Self> {
-        let rules = cfg.sources.doc_rules(repo_root);
-        let docs = doc_files(repo_root, &cfg.doc_roots(repo_root))?
-            .iter()
-            .map(|path| parse_document_with(repo_root, path, &rules))
-            .collect::<Result<Vec<_>>>()?;
+        Self::read_repo(repo_root, cfg, false).map(|(graph, _)| graph)
+    }
 
-        Ok(Self::from_documents(docs)?.with_links(Links::load(repo_root)?))
+    /// Builds a display snapshot's graph and returns plain-text notes keyed by
+    /// document ID. Only an unconfigured repository can use a sentence in
+    /// `supersedes`. Checks and configured snapshots keep the strict parser.
+    ///
+    /// # Errors
+    ///
+    /// The same as [`Self::build_from_repo`] for all other input.
+    pub fn for_snapshot(
+        repo_root: &Path,
+        cfg: &PlyConfig,
+    ) -> Result<(Self, HashMap<String, String>)> {
+        Self::read_repo(repo_root, cfg, !repo_root.join("ply.toml").try_exists()?)
+    }
+
+    fn read_repo(
+        repo_root: &Path,
+        cfg: &PlyConfig,
+        import_notes: bool,
+    ) -> Result<(Self, HashMap<String, String>)> {
+        let rules = cfg.sources.doc_rules(repo_root);
+        let mut notes = HashMap::new();
+        let mut docs = Vec::new();
+        for path in doc_files(repo_root, &cfg.doc_roots(repo_root))? {
+            let (doc, note) = read_document(repo_root, &path, &rules, import_notes)?;
+            if let Some(text) = note {
+                notes.insert(doc.id.clone(), text);
+            }
+            docs.push(doc);
+        }
+
+        let graph = Self::from_documents(docs)?.with_links(Links::load(repo_root)?);
+        Ok((graph, notes))
     }
 
     /// The same graph with `links` as its links from docs to code.

@@ -23,6 +23,15 @@ pub fn parse_document_with(
     abs_path: &Path,
     rules: &DocRules,
 ) -> Result<Document> {
+    read_document(repo_root, abs_path, rules, false).map(|(doc, _)| doc)
+}
+
+pub(crate) fn read_document(
+    repo_root: &Path,
+    abs_path: &Path,
+    rules: &DocRules,
+    import_notes: bool,
+) -> Result<(Document, Option<String>)> {
     let raw = fs::read_to_string(abs_path)
         .with_context(|| format!("failed to read doc {}", abs_path.display()))?;
     let rel_path = abs_path
@@ -30,7 +39,7 @@ pub fn parse_document_with(
         .unwrap_or(abs_path)
         .to_path_buf();
 
-    parse_document_str_with(&rel_path, &raw, rules)
+    parse_text(&rel_path, &raw, rules, import_notes)
 }
 
 pub fn parse_document_str(rel_path: &Path, raw: &str) -> Result<Document> {
@@ -50,9 +59,18 @@ pub fn parse_document_str(rel_path: &Path, raw: &str) -> Result<Document> {
 /// the frontmatter declares a binding doc, it's an error there too, because a
 /// misspelled field must not make the doc advisory.
 pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> Result<Document> {
+    parse_text(rel_path, raw, rules, false).map(|(doc, _)| doc)
+}
+
+fn parse_text(
+    rel_path: &Path,
+    raw: &str,
+    rules: &DocRules,
+    import_notes: bool,
+) -> Result<(Document, Option<String>)> {
     let preset = rules.preset_of(rel_path);
     let mut unread_frontmatter = None;
-    let (frontmatter, body, body_line_offset) = match split_frontmatter(raw) {
+    let (frontmatter, body, body_line_offset, note) = match split_frontmatter(raw, import_notes) {
         Ok(parts) => parts,
         Err(err) => {
             let (yaml, body, offset) = frontmatter_block(raw);
@@ -63,7 +81,7 @@ pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> 
                 )));
             }
             unread_frontmatter = Some(format!("{err:#}"));
-            (DocFrontmatter::default(), body, offset)
+            (DocFrontmatter::default(), body, offset, None)
         }
     };
     let rule = rules.matching(rel_path);
@@ -124,7 +142,7 @@ pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> 
     let content_hash = sha256_short(body);
     let approx_tokens = (body.len() / 4).max(1);
 
-    Ok(Document {
+    let document = Document {
         id,
         path: rel_path.to_path_buf(),
         title,
@@ -151,7 +169,8 @@ pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> 
         refused_status,
         preset,
         unread_frontmatter,
-    })
+    };
+    Ok((document, note))
 }
 
 /// The most `[` and `{` characters that frontmatter may hold. `serde_yaml`
@@ -161,7 +180,10 @@ pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> 
 /// Real frontmatter holds a few.
 const MAX_FLOW_OPENERS: usize = 1024;
 
-fn split_frontmatter(raw: &str) -> Result<(DocFrontmatter, &str, usize)> {
+fn split_frontmatter(
+    raw: &str,
+    import_notes: bool,
+) -> Result<(DocFrontmatter, &str, usize, Option<String>)> {
     let (yaml, body, offset) = frontmatter_block(raw);
     let yaml_str = yaml.unwrap_or_default();
     let openers = yaml_str
@@ -174,14 +196,88 @@ fn split_frontmatter(raw: &str) -> Result<(DocFrontmatter, &str, usize)> {
              {MAX_FLOW_OPENERS}: the YAML parser's time grows with the square of their nesting"
         );
     }
-    let fm = if yaml_str.trim().is_empty() {
-        DocFrontmatter::default()
-    } else {
-        // The opening `---` is line 1 of the file. A newline before the YAML
-        // makes the line in an error match the file's.
-        serde_yaml::from_str(&format!("\n{yaml_str}")).context("invalid YAML frontmatter")?
+    if yaml_str.trim().is_empty() {
+        return Ok((DocFrontmatter::default(), body, offset, None));
+    }
+    // The opening delimiter occupies the first line of the file.
+    let text = format!("\n{yaml_str}");
+    match serde_yaml::from_str(&text) {
+        Ok(fields) => Ok((fields, body, offset, None)),
+        Err(error) => {
+            if import_notes {
+                if let Some((fields, note)) =
+                    with_supersedes_note(&text).or_else(|| foreign_header(&text))
+                {
+                    return Ok((fields, body, offset, Some(note)));
+                }
+            }
+            Err(error).context("invalid YAML frontmatter")
+        }
+    }
+}
+
+// A snapshot of an unconfigured repository may encounter a human explanation
+// in this field. Check every other field and keep the note outside the body,
+// so its text cannot create anchors, change hashes or retire a doc.
+fn with_supersedes_note(text: &str) -> Option<(DocFrontmatter, String)> {
+    #[derive(serde::Deserialize)]
+    struct Annotated {
+        supersedes: serde_yaml::Value,
+        #[serde(flatten)]
+        fields: DocFrontmatter,
+    }
+
+    let Annotated { supersedes, fields } = serde_yaml::from_str(text).ok()?;
+    let serde_yaml::Value::String(note) = supersedes else {
+        return None;
     };
-    Ok((fm, body, offset))
+    if fields.authority == Some(Authority::Binding)
+        || matches!(fields.kind, Some(DocKind::Invariant | DocKind::Contract))
+    {
+        return None;
+    }
+    Some((fields, format!("Supersedes: {note}")))
+}
+
+// Other tools also use status and an empty supersedes. A flat header with
+// foreign keys can even contain unquoted prose that isn't YAML. Show the
+// original header, but give it no standing to guide agents or retire a doc.
+// Any other Ply field, complex key, duplicate or nested line fails closed.
+fn foreign_header(text: &str) -> Option<(DocFrontmatter, String)> {
+    let mut keys = std::collections::HashSet::new();
+    let mut foreign = false;
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let (key, value) = line.split_once(':')?;
+        if key.is_empty()
+            || !key
+                .bytes()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+            || !keys.insert(key)
+        {
+            return None;
+        }
+        match key {
+            "status" => {}
+            "supersedes" if value.trim().is_empty() => {}
+            "id" | "kind" | "authority" | "owners" | "tags" | "export" | "version" | "anchors"
+            | "supersedes" | "superseded_by" => return None,
+            _ => foreign = true,
+        }
+    }
+    if !foreign || !keys.contains("status") || declares_binding(text) {
+        return None;
+    }
+    let fields = DocFrontmatter {
+        status: Some(DocStatus::Archived),
+        ..DocFrontmatter::default()
+    };
+    Some((
+        fields,
+        format!(
+            "Unrecognized metadata. Kept in the archive.\n{}",
+            text.trim()
+        ),
+    ))
 }
 
 /// True when the text of a frontmatter block declares a binding doc, with
