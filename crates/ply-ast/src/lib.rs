@@ -723,6 +723,9 @@ fn parse_file(
             entry.insert(parser)
         }
     };
+    if let Some(reason) = built_file(language, rel, src) {
+        return Err(Skipped(reason).into());
+    }
     if let Some(reason) = language.refuse(src) {
         return Err(Skipped(reason).into());
     }
@@ -844,6 +847,61 @@ struct Skipped(&'static str);
 
 const TOO_SLOW: &str = "parsing stopped because it took too long; Ply skipped this file";
 const TOO_DEEP: &str = "nested more than 10,000 levels deep; Ply skipped this file";
+const TOO_LARGE: &str = "larger than 4 MiB; Ply skipped this file";
+const MINIFIED: &str = "minified JavaScript; Ply skipped this file";
+
+/// The largest source file that is parsed. The grammars are C code, and
+/// anyone can commit a file that they parse, so parsing a file that a tool
+/// wrote and nobody reads adds risk and gives nothing. Across 25,080 source
+/// files in five repositories, a cargo registry, and a web app's
+/// `node_modules`, no file in the five repositories was over 512 KiB, and
+/// every file over 1 MiB was compiled or generated, such as `typescript.js`
+/// and Unicode tables. The limit is four times that.
+const MAX_SOURCE_BYTES: usize = 4 << 20;
+
+/// A JavaScript line longer than this marks a minified file. In the same
+/// files, the longest line of JavaScript or TypeScript in the five
+/// repositories was 1,254 bytes, and 148 bundles in `node_modules` had a
+/// longer line than this, up to 1.7 million bytes.
+const MINIFIED_LINE_BYTES: usize = 10_000;
+
+/// Why `src` is a file that a tool wrote and Ply doesn't parse, or `None`.
+/// Only JavaScript is minified, so a long line in another language, such as
+/// an `INSERT` in SQL, doesn't count.
+fn built_file(language: &dyn Language, rel: &Path, src: &str) -> Option<&'static str> {
+    if src.len() > MAX_SOURCE_BYTES {
+        return Some(TOO_LARGE);
+    }
+    if language.name() != "JavaScript" {
+        return None;
+    }
+    let min_name = rel
+        .file_stem()
+        .and_then(|stem| stem.to_str())
+        .is_some_and(|stem| stem.ends_with(".min"));
+    let long_line = src.lines().any(|line| line.len() > MINIFIED_LINE_BYTES);
+    (min_name || long_line).then_some(MINIFIED)
+}
+
+/// Reads the source file at `path`, but never more than one byte past
+/// [`MAX_SOURCE_BYTES`], so that a huge file isn't held in memory only to be
+/// skipped.
+fn read_source(path: &Path) -> std::io::Result<String> {
+    use std::io::Read;
+    let mut bytes = Vec::new();
+    fs::File::open(path)?
+        .take(MAX_SOURCE_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_SOURCE_BYTES {
+        return Err(std::io::Error::other(TOO_LARGE));
+    }
+    String::from_utf8(bytes).map_err(|_| {
+        std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            "stream did not contain valid UTF-8",
+        )
+    })
+}
 
 impl std::fmt::Display for Skipped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -996,7 +1054,7 @@ impl ReadPermits {
         }
         *free -= 1;
         drop(free);
-        let read = fs::read_to_string(path);
+        let read = read_source(path);
         *self.free.lock().unwrap_or_else(PoisonError::into_inner) += 1;
         self.freed.notify_one();
         read
@@ -1939,6 +1997,83 @@ mod tests {
             vec![PathBuf::from("src/slow.js"), PathBuf::from("src/slow.tsx")]
         );
         assert!(idx.unreadable_files()[0].1.contains("took too long"));
+    }
+
+    /// A minified bundle, or a file too large for a person to have written,
+    /// is read by C code and gives no symbol that a doc anchors. Ply must
+    /// list it with the reason and not parse it. A long line in a language
+    /// that nobody minifies, such as a SQL `INSERT`, is still indexed.
+    #[test]
+    fn files_that_a_tool_wrote_are_listed_and_not_parsed() {
+        let repo = TempRepo::new("built_files");
+        repo.write("src/ok.js", b"export function fine() {}\n");
+        repo.write("src/app.min.js", b"export function named() {}\n");
+        let bundle = format!(
+            "export function bundled() {{}}\n{}\n",
+            "a;".repeat(MINIFIED_LINE_BYTES / 2 + 1)
+        );
+        repo.write("src/bundle.js", bundle.as_bytes());
+        let edge = format!(
+            "export function wide() {{}}\n{}\n",
+            "a".repeat(MINIFIED_LINE_BYTES)
+        );
+        repo.write("src/edge.js", edge.as_bytes());
+        let insert = format!(
+            "CREATE TABLE seeds (v text);\nINSERT INTO seeds VALUES ('{}');\n",
+            "a".repeat(MINIFIED_LINE_BYTES * 2)
+        );
+        repo.write("src/seeds.sql", insert.as_bytes());
+        let mut huge = b"def generated():\n    pass\n".to_vec();
+        huge.resize(MAX_SOURCE_BYTES + 1, b'\n');
+        repo.write("src/huge.py", &huge);
+
+        let idx = SymbolIndex::build_from_repo(&repo.0, &["src".to_string()]).unwrap();
+        for kept in ["fine", "wide", "seeds"] {
+            unique(&idx, kept);
+        }
+        for skipped in ["named", "bundled", "generated"] {
+            assert!(
+                matches!(idx.resolve(skipped), Resolution::Missing),
+                "{skipped}"
+            );
+        }
+        let mut listed = idx.unreadable_files().to_vec();
+        listed.sort();
+        assert_eq!(
+            listed,
+            vec![
+                (PathBuf::from("src/app.min.js"), MINIFIED.to_string()),
+                (PathBuf::from("src/bundle.js"), MINIFIED.to_string()),
+                (PathBuf::from("src/huge.py"), TOO_LARGE.to_string()),
+            ]
+        );
+    }
+
+    /// The editor's buffer and a base revision are indexed from memory, not
+    /// from a walk. They must skip the same files, or `ply diff` would report
+    /// a bundle's symbols as removed.
+    #[test]
+    fn sources_from_memory_skip_the_same_files() {
+        let error = SymbolIndex::from_sources(&[("src/app.min.js", "export function a() {}\n")])
+            .err()
+            .map(|error| format!("{error:#}"));
+        assert!(error.is_some_and(|e| e.contains(MINIFIED)));
+
+        let at_limit = "a".repeat(MAX_SOURCE_BYTES);
+        let over = "a".repeat(MAX_SOURCE_BYTES + 1);
+        let js = lang::for_extension("js").unwrap();
+        let python = lang::for_extension("py").unwrap();
+        assert_eq!(built_file(python, Path::new("a.py"), &at_limit), None);
+        assert_eq!(
+            built_file(python, Path::new("a.py"), &over),
+            Some(TOO_LARGE)
+        );
+        assert_eq!(
+            built_file(js, Path::new("app.min.mjs"), "x"),
+            Some(MINIFIED)
+        );
+        assert_eq!(built_file(js, Path::new("min.js"), "x"), None);
+        assert_eq!(built_file(python, Path::new("app.min.py"), "x"), None);
     }
 
     /// A failed assertion in a grammar's C scanner stopped every command that
