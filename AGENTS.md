@@ -3,7 +3,7 @@
 This is **ply-3/ply**, the public Apache-2.0 repository for Ply³. The command stays `ply`.
 Check `git remote get-url origin` and `git status -sb` before editing. Directory names can be stale.
 
-- Apply the [founding principle](docs/adrs/008-founding-principle.md) to design and review. Consider the first useful result, the evidence and control a user has, and what the next reader can reuse. Explain tradeoffs in the PR.
+- Apply [ADR-008 and its five principles](docs/adrs/008-founding-principle.md) to every product, design and engineering decision. Start in the user's existing workflow. Show the first useful result, what work disappears and what the next reader can verify and reuse. Keep the work usable after removing Ply. Explain material tradeoffs and how you checked them in the PR.
 - Follow [ADR-006](docs/adrs/006-open-core-scope.md) for scope. Local capabilities, public formats, the PR Action, static docs and their snapshot belong here. Hosted services and the homepage live elsewhere. `web/landing/` only redirects.
 - For Pages, read [the snapshot contract](docs/contracts/pages.md) before changing the publisher or any serialized fields. Map contract inputs and readers in [.ply/links.toml](.ply/links.toml). Run `node scripts/site/snapshot.test.js target/site-contract` after rebuilding the site there.
 - Read [the roadmap](docs/ROADMAP.md) and the relevant spec for current work. Record durable decisions in ADRs and progress in specs. Keep session history in the PR.
