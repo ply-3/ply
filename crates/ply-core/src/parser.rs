@@ -1193,7 +1193,7 @@ callers(sym:BillingService::charge, depth=2)
     /// that teams add to it say which status they mean.
     #[test]
     fn a_status_from_another_convention_is_read_when_its_meaning_is_clear() {
-        use DocStatus::{Accepted, Deprecated, Proposed, Rejected, Superseded};
+        use DocStatus::{Accepted, Active, Deprecated, Proposed, Rejected, Superseded};
         for (yaml, status) in [
             ("accepted", Accepted),
             ("Accepted", Accepted),
@@ -1219,6 +1219,7 @@ callers(sym:BillingService::charge, depth=2)
                 Accepted,
             ),
             ("Accepted (2026-01-02)", Accepted),
+            ("active since 1/2026", Active),
             ("Proposed by the storage team", Proposed),
         ] {
             let doc = doc_with_status(&format!("\"{words}\""));
@@ -1242,6 +1243,9 @@ callers(sym:BillingService::charge, depth=2)
             "~~accepted~~",
             "approved pending security review",
             "active until May",
+            "active 2019-2021",
+            "implemented (3/7)",
+            "superseded 2/3",
             "not accepted",
             "partially superseded by ADR-0084",
             "superseded in part by ADR-0084",

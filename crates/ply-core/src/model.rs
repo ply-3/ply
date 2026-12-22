@@ -241,10 +241,22 @@ fn is_number(word: &str) -> bool {
     word.chars().all(|c| c.is_ascii_digit())
 }
 
+/// Whether `words` are the numbers of one date, such as `2026-01-02` or
+/// `1/2026`. The years of a range and a fraction such as `2/3` aren't: the
+/// range can have ended, and the fraction says that work is left.
+fn is_date(words: &[&str]) -> bool {
+    words.len() <= 3
+        && words
+            .iter()
+            .all(|w| is_number(w) && matches!(w.len(), 1 | 2 | 4))
+        && words.iter().filter(|w| w.len() == 4).count() == 1
+}
+
 /// Whether the text after a status in force adds nothing but a date, or the
 /// docs that this one replaces: `(2026-01-02)`, or `; supersedes ADR-0045`.
 fn only_dates_or_replaces(rest: &str) -> bool {
     let mut replaces = false;
+    let mut date = Vec::new();
     rest.chars().all(is_plain)
         && words_of(rest).all(|word| match word.to_lowercase().as_str() {
             "supersedes" | "replaces" => {
@@ -253,8 +265,13 @@ fn only_dates_or_replaces(rest: &str) -> bool {
             }
             "adr" | "and" => replaces,
             "on" | "since" => !replaces,
-            word => is_number(word),
+            _ if replaces => is_number(word),
+            _ => {
+                date.push(word);
+                true
+            }
         })
+        && (date.is_empty() || is_date(&date))
 }
 
 /// Whether the text after an inactive status adds nothing but a date, another
@@ -269,13 +286,13 @@ fn only_dates_or_replaced_by(rest: &str) -> bool {
             if by && word.contains(|c: char| c.is_ascii_digit()) {
                 return true;
             }
-            words_of(word).all(|word| match word.to_lowercase().as_str() {
-                "by" | "on" | "since" | "replaced" => true,
-                "adr" | "and" => by,
-                word => {
-                    is_number(word) || DocStatus::named(word).is_some_and(DocStatus::is_inactive)
-                }
-            })
+            let words: Vec<&str> = words_of(word).collect();
+            is_date(&words)
+                || words.iter().all(|word| match word.to_lowercase().as_str() {
+                    "by" | "on" | "since" | "replaced" => true,
+                    "adr" | "and" => by,
+                    word => DocStatus::named(word).is_some_and(DocStatus::is_inactive),
+                })
         })
 }
 
