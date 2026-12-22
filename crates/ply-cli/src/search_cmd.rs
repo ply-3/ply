@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use clap::Args;
+use ply_core::report::md_code;
 use ply_core::search::{Search, SearchOutput, DEFAULT_LIMIT};
 use ply_core::{Authority, DocKind, PlyConfig};
 
@@ -96,7 +97,7 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
         for hit in &output.results {
             let declared = hit.declared_status.as_deref();
             let status = if hit.inactive {
-                let declared = declared.unwrap_or(hit.status.as_str());
+                let declared = declared.map_or_else(|| hit.status.as_str().to_string(), md_code);
                 format!("inactive (declared {declared})")
             } else {
                 hit.status.label_with(declared)
