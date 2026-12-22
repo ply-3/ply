@@ -915,12 +915,13 @@ mod tests {
         );
         assert!(report.passes(true));
 
-        // The note names the status that put the doc out of force.
+        // The note names the status that put the doc out of force. The path of
+        // this doc holds no name of a status, because the note repeats it.
         for status in ["archived", "deprecated", "rejected", "superseded"] {
             let text = format!("---\nstatus: {status}\n---\n# Out\n");
-            repo.write("docs/deprecated.md", &text);
+            repo.write("docs/replaced.md", &text);
             let report = repo.check();
-            let named = |d: &&Diagnostic| d.code == LINK_RETIRED_DOC && d.line == 4;
+            let named = |d: &&Diagnostic| d.code == LINK_RETIRED_DOC && d.line == 7;
             let note = report.diagnostics.iter().find(named).unwrap();
             assert!(note.message.contains(status), "{}", note.message);
         }

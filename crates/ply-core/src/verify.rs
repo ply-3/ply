@@ -2970,7 +2970,7 @@ mod tests {
             assert!(!report.passes(true), "{name}");
         }
 
-        for status in ["draft", "proposed"] {
+        for status in ["draft", "proposed", "on hold"] {
             let draft = format!(
                 "---\nid: spec/next\nkind: spec\nstatus: {status}\nsupersedes: [spec/live]\n---\n# Next\n"
             );

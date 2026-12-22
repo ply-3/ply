@@ -503,7 +503,8 @@ mod search {
         assert!(text.contains(notice), "{text}");
         // A search that finds something can still miss the doc that decides.
         let found = String::from_utf8(repo.run(&["billing"]).stdout).unwrap();
-        assert!(found.find(notice) < found.find("docs/a.md:1"), "{found}");
+        let at = |text: &str| found.find(text).expect(text);
+        assert!(at(notice) < at("docs/a.md:1"), "{found}");
 
         repo.write(
             "ply.toml",

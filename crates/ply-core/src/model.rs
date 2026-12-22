@@ -289,8 +289,7 @@ fn only_dates_or_replaced_by(rest: &str) -> bool {
             let words: Vec<&str> = words_of(word).collect();
             is_date(&words)
                 || words.iter().all(|word| match word.to_lowercase().as_str() {
-                    "by" | "on" | "since" | "replaced" => true,
-                    "adr" | "and" => by,
+                    "by" | "adr" | "and" | "on" | "since" | "replaced" => true,
                     word => DocStatus::named(word).is_some_and(DocStatus::is_inactive),
                 })
         })
