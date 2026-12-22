@@ -117,6 +117,9 @@ impl DocStatus {
     /// - A status in force can be followed only by a date and by the docs that
     ///   the doc replaces. Any other text can take it back, as in `accepted,
     ///   replaced by ADR-7` or `active until May`, and Ply can't tell.
+    /// - An inactive status can be followed only by a date, another inactive
+    ///   status, and the docs that replace the doc. Any other text can keep a
+    ///   part of it in force, as in `superseded, except for retries`.
     /// - After any other status, the rest can't name one that disagrees, or
     ///   say that only a part of the doc is meant.
     pub fn read(text: &str) -> Self {
@@ -130,11 +133,13 @@ impl DocStatus {
             return Self::Unknown;
         };
         let agrees = |word: &str| match Self::named(word) {
-            Some(other) => other == first || (first.is_inactive() && other.is_inactive()),
+            Some(other) => other == first,
             None => !word.to_lowercase().starts_with("part"),
         };
         let holds = if first.is_current() {
             only_dates_or_replaces(rest)
+        } else if first.is_inactive() {
+            only_dates_or_replaced_by(rest)
         } else {
             words_of(rest).all(agrees)
         };
@@ -228,13 +233,19 @@ fn without_link_targets(text: &str) -> String {
     out + rest
 }
 
+fn is_plain(c: char) -> bool {
+    c.is_alphanumeric() || c.is_whitespace() || "()[],;:.-/#".contains(c)
+}
+
+fn is_number(word: &str) -> bool {
+    word.chars().all(|c| c.is_ascii_digit())
+}
+
 /// Whether the text after a status in force adds nothing but a date, or the
 /// docs that this one replaces: `(2026-01-02)`, or `; supersedes ADR-0045`.
 fn only_dates_or_replaces(rest: &str) -> bool {
-    let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || "()[],;:.-/#".contains(c);
-    let number = |word: &str| word.chars().all(|c| c.is_ascii_digit());
     let mut replaces = false;
-    rest.chars().all(plain)
+    rest.chars().all(is_plain)
         && words_of(rest).all(|word| match word.to_lowercase().as_str() {
             "supersedes" | "replaces" => {
                 replaces = true;
@@ -242,7 +253,29 @@ fn only_dates_or_replaces(rest: &str) -> bool {
             }
             "adr" | "and" => replaces,
             "on" | "since" => !replaces,
-            word => number(word),
+            word => is_number(word),
+        })
+}
+
+/// Whether the text after an inactive status adds nothing but a date, another
+/// inactive status, or the docs that replace this one: `since 2026-01-02`, or
+/// `by ADR-0123`. The name of a doc has a number in it, so that `by ADR-7 for
+/// retries only` isn't read as a list of docs.
+fn only_dates_or_replaced_by(rest: &str) -> bool {
+    let mut by = false;
+    rest.chars().all(is_plain)
+        && rest.split_whitespace().all(|word| {
+            by |= words_of(word).any(|w| w.eq_ignore_ascii_case("by"));
+            if by && word.contains(|c: char| c.is_ascii_digit()) {
+                return true;
+            }
+            words_of(word).all(|word| match word.to_lowercase().as_str() {
+                "by" | "on" | "since" | "replaced" => true,
+                "adr" | "and" => by,
+                word => {
+                    is_number(word) || DocStatus::named(word).is_some_and(DocStatus::is_inactive)
+                }
+            })
         })
 }
 

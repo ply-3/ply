@@ -1209,7 +1209,10 @@ callers(sym:BillingService::charge, depth=2)
                 "superseded by [ADR-0005](0005-use-active-record.md)",
                 Superseded,
             ),
+            ("superseded by 0005-use-postgres.md", Superseded),
+            ("superseded by ADR-1 and RFC-2 on 2026-01-02", Superseded),
             ("Deprecated, superseded by ADR-9", Deprecated),
+            ("deprecated since 2026-01-02", Deprecated),
             ("accepted; supersedes ADR-0045", Accepted),
             (
                 "accepted, replaces [ADR-4](0004-partial-reads.md)",
@@ -1242,6 +1245,12 @@ callers(sym:BillingService::charge, depth=2)
             "not accepted",
             "partially superseded by ADR-0084",
             "superseded in part by ADR-0084",
+            "superseded, except for retries",
+            "superseded by ADR-7 for retries only",
+            "deprecated for new services; still applies to billing",
+            "Superseded (not yet)",
+            "deprecated?",
+            "rejected, but later revived",
             "deprecated, then accepted again",
             "on hold",
             // Nobody can claim the value that stands for "Ply can't tell".
