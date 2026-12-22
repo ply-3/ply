@@ -379,7 +379,7 @@ pub fn verify(
                 None,
                 format!("Ply doesn't list the status `{words}`, so it doesn't treat this doc as in force"),
                 Some(
-                    "if the doc is in force, start its status with `active` or `accepted`; if it isn't, with `superseded`, `deprecated`, `rejected`, or `archived`"
+                    "if the doc is in force, write `status: active` or `status: accepted`; if it isn't, write `status: superseded`, `status: deprecated`, `status: rejected`, or `status: archived`"
                         .to_string(),
                 ),
             );

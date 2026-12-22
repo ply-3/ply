@@ -1074,6 +1074,27 @@ mod repo_tests {
         assert!(report.passes(true));
     }
 
+    /// Someone who follows the advice must get rid of the note, so each line
+    /// that the help gives has to work as it is.
+    #[test]
+    fn the_help_for_an_unlisted_status_clears_the_note() {
+        let repo = Repo::new("own-status-help");
+        let cfg = repo.cfg();
+        let check = |line: &str| {
+            repo.write("docs/1.md", &format!("---\n{line}\n---\n# One\n"));
+            repo.check(&cfg, &LockState::Loaded(Lock::default()))
+        };
+        let report = check("status: accepted in part");
+        assert_eq!(codes(&report), ["N_STATUS_NOT_LISTED"]);
+        let help = report.diagnostics[0].help.as_deref().unwrap();
+        let lines: Vec<&str> = help.split('`').skip(1).step_by(2).collect();
+        assert!(lines.len() >= 2, "{help}");
+        for line in lines {
+            assert!(line.starts_with("status:"), "{help}");
+            assert!(codes(&check(line)).is_empty(), "{line}");
+        }
+    }
+
     /// A preset reads files that another tool wrote, and the path already says
     /// whether one is in force. A shipped change whose file says `Implemented`
     /// would otherwise come back as a current doc.
