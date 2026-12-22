@@ -20,6 +20,7 @@ pub mod search;
 mod slice;
 pub mod sources;
 pub mod tracked;
+pub mod unread;
 pub mod verify;
 
 pub use atomic_write::{lock_checkout, write_atomic};

@@ -579,6 +579,7 @@ mod tests {
             title: "T".to_string(),
             kind: DocKind::Invariant,
             status: DocStatus::Active,
+            declared_status: None,
             current: true,
             authority: Authority::Binding,
             editable_by_agent: false,

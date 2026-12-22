@@ -1054,6 +1054,71 @@ mod repo_tests {
         assert!(build("docs/.kiro/specs/pay.md", "kind: Flow").is_err());
     }
 
+    /// One decision record in another team's words stopped every command for the
+    /// whole repository. The note names the words, because the doc no longer
+    /// counts as in force, and `--strict` passes, because the file is right for
+    /// the team's own convention.
+    #[test]
+    fn an_unlisted_status_is_a_note_and_not_an_error() {
+        let repo = Repo::new("own-status");
+        repo.write("docs/decisions/1.md", "---\nstatus: on hold\n---\n# One\n");
+        repo.write(
+            "docs/decisions/2.md",
+            "---\nstatus: superseded by ADR-3\n---\n# Two\n",
+        );
+        let cfg = repo.cfg();
+        let report = repo.check(&cfg, &LockState::Loaded(Lock::default()));
+        assert_eq!(codes(&report), ["N_STATUS_NOT_LISTED"]);
+        assert_eq!(report.diagnostics[0].path, "docs/decisions/1.md");
+        assert!(report.diagnostics[0].message.contains("on hold"));
+        assert!(report.passes(true));
+    }
+
+    /// A preset reads files that another tool wrote, and the path already says
+    /// whether one is in force. A shipped change whose file says `Implemented`
+    /// would otherwise come back as a current doc.
+    #[test]
+    fn a_status_in_a_presets_folder_counts_only_as_ply_writes_it() {
+        let repo = Repo::new("preset-status");
+        let shipped = "openspec/changes/archive/2025-01-01-x/proposal.md";
+        let open = "openspec/changes/y/proposal.md";
+        for (words, exact) in [
+            ("Implemented", false),
+            ("accepted; supersedes ADR-1", false),
+            ("accepted", true),
+        ] {
+            for (path, by_path) in [(shipped, DocStatus::Archived), (open, DocStatus::Proposed)] {
+                repo.write(path, &format!("---\nid: x\nstatus: {words}\n---\n# T\n"));
+                let kg = KnowledgeGraph::build_from_repo(&repo.root, &repo.cfg()).unwrap();
+                let doc = kg.docs.values().next().unwrap();
+                let status = if exact { DocStatus::Accepted } else { by_path };
+                assert_eq!(doc.status, status, "{path}: {words}");
+                assert_eq!(doc.unread_frontmatter.is_none(), exact);
+                fs::remove_file(repo.root.join(path)).unwrap();
+            }
+        }
+    }
+
+    /// A rule retires a folder. A word that Ply doesn't know must not bring one
+    /// of its docs back, and a rule that says `active` must not overrule a doc
+    /// that says something else.
+    #[test]
+    fn an_unlisted_status_yields_only_to_a_rule_that_retires_the_doc() {
+        let repo = Repo::new("own-status-rule");
+        repo.write("docs/old/a.md", "---\nstatus: completed\n---\n# A\n");
+        for (rule, status) in [
+            ("archived", DocStatus::Archived),
+            ("active", DocStatus::Unknown),
+        ] {
+            let toml = format!("[[sources.rules]]\npath = \"docs/old/**\"\nstatus = \"{rule}\"\n");
+            let cfg = PlyConfig::parse(&toml).unwrap();
+            let kg = KnowledgeGraph::build_from_repo(&repo.root, &cfg).unwrap();
+            let doc = &kg.docs["docs/old/a"];
+            assert_eq!(doc.status, status);
+            assert_eq!(doc.status_from_rule, rule == "archived");
+        }
+    }
+
     /// An archived doc reports nothing else, so without the note, a binding doc
     /// whose `kind` is misspelled would leave the check without a word.
     #[test]

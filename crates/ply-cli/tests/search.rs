@@ -404,4 +404,98 @@ mod search {
             assert!(!repo.run(&["auth", args[0], args[1]]).status.success());
         }
     }
+
+    /// The statuses in MADR's template, a common one for decision records,
+    /// stopped every command in a repository that had never heard of Ply.
+    #[test]
+    fn decision_records_in_another_convention_do_not_stop_ply() {
+        let repo = Repo::new("madr");
+        repo.write("src/lib.rs", "pub fn retry() {}\n");
+        for (name, status) in [
+            ("1", "accepted"),
+            ("2", "superseded by ADR-0001"),
+            ("3", "rejected"),
+            ("4", "partially superseded by ADR-0001"),
+        ] {
+            let doc = format!("---\nstatus: {status}\n---\n# Retry {name}\n\n[[sym:retry]]\n");
+            repo.write(&format!("docs/decisions/{name}.md"), &doc);
+        }
+        let hits = |out: &Value| -> Vec<(String, String)> {
+            (out["results"].as_array().unwrap().iter())
+                .map(|hit| {
+                    let words = hit["declared_status"].as_str().or(hit["status"].as_str());
+                    let path = hit["path"].as_str().unwrap();
+                    (path[15..16].to_string(), words.unwrap().to_string())
+                })
+                .collect()
+        };
+        let live = repo.search(&["retry"]);
+        let partly = "partially superseded by ADR-0001".to_string();
+        let expected = [
+            ("1".to_string(), "accepted".to_string()),
+            ("4".to_string(), partly.clone()),
+        ];
+        assert_eq!(hits(&live), expected);
+        assert_eq!(live["results"][1]["current"], false);
+        let all = repo.search(&["retry", "--include-inactive"]);
+        assert_eq!(hits(&all).len(), 4);
+
+        let ply = |args: &[&str]| {
+            let out = Command::new(env!("CARGO_BIN_EXE_ply"))
+                .arg("--root")
+                .arg(&repo.0)
+                .args(args)
+                .env("PLY_NO_CACHE", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "{args:?}: {out:?}");
+            String::from_utf8(out.stdout).unwrap()
+        };
+        ply(&["ack"]);
+        ply(&["check", "--strict"]);
+        ply(&["render", "--check"]);
+        // The agent sees the decision that is partly in force, in the author's
+        // words, and neither of the dead ones.
+        let context = ply(&["context", "--for", "src/lib.rs"]);
+        assert!(context.contains(&format!("unknown, not in force (`{partly}`)")));
+        assert!(context.contains("# Retry 1"));
+        assert!(!context.contains("# Retry 2") && !context.contains("# Retry 3"));
+    }
+
+    /// An agent took "nothing matches" for "no doc exists" when the doc was in
+    /// a folder that Ply doesn't read, and made up its own rule.
+    #[test]
+    fn a_search_names_the_markdown_that_it_did_not_read() {
+        let repo = Repo::new("unread");
+        repo.write("docs/a.md", "# Billing\n");
+        repo.write("spec/one.md", "# Retry limit\n");
+        repo.write("spec/two.md", "# Retry delay\n");
+        repo.write("STYLE.md", "# Style\n");
+        let out = repo.search(&["retry"]);
+        assert_eq!(out["view"]["matched"], 0);
+        assert_eq!(
+            out["unread_markdown"],
+            serde_json::json!({
+                "files": 3,
+                "places": [{"path": "spec", "files": 2}, {"path": "STYLE.md", "files": 1}],
+                "more_places": 0,
+            })
+        );
+        let text = String::from_utf8(repo.run(&["retry"]).stdout).unwrap();
+        let notice = "3 Markdown files outside the doc roots: spec (2), STYLE.md";
+        assert!(text.contains(notice), "{text}");
+        // A search that finds something can still miss the doc that decides.
+        let found = String::from_utf8(repo.run(&["billing"]).stdout).unwrap();
+        assert!(found.find(notice) < found.find("docs/a.md:1"), "{found}");
+
+        repo.write(
+            "ply.toml",
+            "[project]\ndocs = [\"docs\", \"spec\", \"STYLE.md\"]\n",
+        );
+        let out = repo.search(&["retry"]);
+        assert_eq!(out["view"]["matched"], 2);
+        assert_eq!(out["unread_markdown"]["files"], 0);
+        let text = String::from_utf8(repo.run(&["retry"]).stdout).unwrap();
+        assert!(!text.contains("Not searched"), "{text}");
+    }
 }

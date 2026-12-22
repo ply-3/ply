@@ -33,7 +33,7 @@ Every managed document declares its **epistemic kind** (how authoritative it is)
 ---
 id: inv/idempotent-writes
 kind: invariant            # invariant | spec | adr | contract | runbook | view | scratch
-status: active             # draft | active | implemented | verified | deprecated | superseded | archived
+status: active             # draft | active | implemented | verified | deprecated | superseded | rejected | archived
 authority: binding         # binding | advisory | historical | ephemeral
 owners: ["@payments-core"]
 tags: ["billing", "stripe", "reliability"]

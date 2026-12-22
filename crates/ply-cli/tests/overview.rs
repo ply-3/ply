@@ -179,4 +179,21 @@ code = ["gone/**"]
         assert!(!summary.contains("$(date)"));
         assert_eq!(report["docs"].as_array().unwrap().len(), 8);
     }
+
+    /// The first command that a person runs is the time to learn that Ply
+    /// leaves out the folder that holds their docs. A name from the repository
+    /// can't write to the terminal.
+    #[cfg(unix)]
+    #[test]
+    fn the_overview_and_init_name_the_markdown_that_ply_does_not_read() {
+        let repo = Repo::new("unread");
+        repo.write("docs/a.md", "# Billing rules\n");
+        repo.write("spec/one.md", "# One\n");
+        repo.write("spec/two.md", "# Two\n");
+        repo.write("bad\u{1b}[31m.md", "# Bad\n");
+        let notice = "Not read · 3 Markdown files outside the doc roots: spec (2), bad�[31m.md";
+        assert!(repo.text(&[]).contains(notice), "{}", repo.text(&[]));
+        assert_eq!(repo.inventory()["unread_markdown"]["files"], 3);
+        assert!(repo.text(&["init"]).contains(notice));
+    }
 }

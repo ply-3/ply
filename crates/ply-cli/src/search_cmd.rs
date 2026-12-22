@@ -23,7 +23,7 @@ pub(super) struct SearchCommand {
     /// Rank drafts and proposals from this folder or doc first.
     #[arg(long, value_name = "PATH")]
     change: Option<String>,
-    /// Also search archived, deprecated and superseded docs.
+    /// Also search archived, deprecated, rejected and superseded docs.
     #[arg(long)]
     include_inactive: bool,
     /// Most sections to show, from 1 to 1000.
@@ -89,11 +89,17 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
             "Search {:?} · {} of {} matching {sections} shown · {} {docs} searched, {} unlinked to code",
             output.query, output.view.returned, output.view.matched, output.searched_docs, output.unlinked_docs
         );
+        if let Some(unread) = super::overview::unread(&output.unread_markdown) {
+            println!("Not searched · {unread}");
+            println!("Look there before you conclude that no doc exists. To search one, add it to docs in ply.toml.");
+        }
         for hit in &output.results {
+            let declared = hit.declared_status.as_deref();
             let status = if hit.inactive {
-                format!("inactive (declared {})", hit.status.as_str())
+                let declared = declared.unwrap_or(hit.status.as_str());
+                format!("inactive (declared {declared})")
             } else {
-                hit.status.label()
+                hit.status.label_with(declared)
             };
             println!(
                 "\n{}:{}-{}  {}",

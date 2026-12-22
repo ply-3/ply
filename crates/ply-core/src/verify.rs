@@ -15,7 +15,7 @@ use crate::lock::{
     anchor_key, doc_text_hash, file_target, resolve_anchor, resolved_evidence, FileTarget, Lock,
     LockState, LOCK_PATH,
 };
-use crate::model::{Anchor, AnchorKind, Authority, DocKind, Document, Evidence};
+use crate::model::{Anchor, AnchorKind, Authority, DocKind, DocStatus, Document, Evidence};
 use crate::render::{generated_line_ranges, hidden_regions, RegionState, ViewContext};
 use crate::report::join_english;
 use crate::rules::{HashRules, Standing};
@@ -365,6 +365,21 @@ pub fn verify(
                 format!("Ply can't read this file's frontmatter, so it took the kind and status from the path: {reason}"),
                 Some(
                     "if the frontmatter is for another tool, there is nothing to do; if it's for Ply, correct it"
+                        .to_string(),
+                ),
+            );
+        }
+        if doc.status == DocStatus::Unknown {
+            let words = doc.declared_status.as_deref().unwrap_or_default();
+            emit(
+                &mut report,
+                Some(Severity::Note),
+                "N_STATUS_NOT_LISTED",
+                1,
+                None,
+                format!("Ply doesn't list the status `{words}`, so it doesn't treat this doc as in force"),
+                Some(
+                    "if the doc is in force, start its status with `active` or `accepted`; if it isn't, with `superseded`, `deprecated`, `rejected`, or `archived`"
                         .to_string(),
                 ),
             );

@@ -90,6 +90,9 @@ pub struct ContextSlice {
     pub title: String,
     pub kind: DocKind,
     pub status: DocStatus,
+    /// See [`Document::declared_status`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_status: Option<String>,
     /// Whether `status` is current. See [`DocStatus::is_current`].
     pub current: bool,
     pub authority: crate::model::Authority,
@@ -142,6 +145,9 @@ pub struct OmittedDoc {
     pub title: String,
     pub kind: DocKind,
     pub status: DocStatus,
+    /// See [`Document::declared_status`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_status: Option<String>,
     /// Whether `status` is current. See [`DocStatus::is_current`].
     pub current: bool,
     pub authority: Authority,
@@ -384,8 +390,8 @@ impl KnowledgeGraph {
     /// Non-binding docs cannot retire binding docs, and docs that supersede
     /// themselves or each other retire nothing. Chains traverse `superseded`
     /// intermediates so `v3 -> v2 -> v1` does not resurrect `v1` without
-    /// letting orphaned archived, scratch, ephemeral, draft, or proposed docs
-    /// retire active docs.
+    /// letting orphaned archived, rejected, scratch, ephemeral, draft, or
+    /// proposed docs, or docs of unknown status, retire active docs.
     pub fn effective_inactive_docs(&self) -> HashSet<&str> {
         self.docs
             .values()
@@ -409,6 +415,8 @@ impl KnowledgeGraph {
                         | DocStatus::Proposed
                         | DocStatus::Deprecated
                         | DocStatus::Archived
+                        | DocStatus::Rejected
+                        | DocStatus::Unknown
                 )
         };
 
@@ -556,7 +564,7 @@ impl KnowledgeGraph {
             .collect();
         if live.is_empty() {
             bail!(
-                "every doc in `{path}` is archived, deprecated, or superseded, so there is no change to select"
+                "every doc in `{path}` is archived, deprecated, rejected, or superseded, so there is no change to select"
             );
         }
         let pending: Vec<&Document> = (live.into_iter())
@@ -1233,6 +1241,7 @@ fn context_slice(
         title: doc.title.clone(),
         kind: doc.kind,
         status: doc.status,
+        declared_status: doc.declared_status.clone(),
         current: doc.status.is_current(),
         authority: doc.authority,
         editable_by_agent,
@@ -1263,6 +1272,7 @@ fn omitted_doc(doc: &Document, reason: String, relevance: Vec<Relevance>) -> Omi
         title: doc.title.clone(),
         kind: doc.kind,
         status: doc.status,
+        declared_status: doc.declared_status.clone(),
         current: doc.status.is_current(),
         authority: doc.authority,
         approx_tokens: doc.approx_tokens,
@@ -1991,7 +2001,9 @@ mod tests {
             ("changes/mix/next.md", pending.as_str()),
         ];
         let err = |path: &str| select(&docs, path).unwrap_err().to_string();
-        assert!(err("changes/archive/old").contains("is archived, deprecated, or superseded"));
+        assert!(
+            err("changes/archive/old").contains("is archived, deprecated, rejected, or superseded")
+        );
         assert!(err("changes/gone").contains("holds no doc"));
         assert!(err("docs/now.md").contains("is current"));
         assert!(err("changes/x").contains("`exclude_kinds`"));
@@ -3408,5 +3420,29 @@ code = ["src/missing*.rs", "src/bill*.rs"]
         let ctx = compile_linked(&[("docs/pay.md", &advisory)], LINKED, 10);
         assert!(ctx.slices.is_empty());
         assert_eq!(ctx.omitted[0].authority, Authority::Advisory);
+    }
+
+    /// A proposal that the team turned down, or a doc that Ply can't place,
+    /// has no standing to take a live decision out of agent context.
+    #[test]
+    fn a_rejected_doc_or_one_of_unknown_status_retires_nothing() {
+        for status in ["rejected", "on hold"] {
+            let new = format!("---\nstatus: {status}\nsupersedes: [docs/old]\n---\n# New\n");
+            let kg = graph(&[("docs/new.md", &new), ("docs/old.md", "# Old\n")]);
+            assert!(
+                !kg.effective_inactive_docs().contains("docs/old"),
+                "{status}"
+            );
+
+            // Nor does it pass on the standing of a doc that replaces it.
+            let newest = "---\nstatus: accepted\nsupersedes: [docs/new]\n---\n# Newest\n";
+            let kg = graph(&[
+                ("docs/newest.md", newest),
+                ("docs/new.md", &new),
+                ("docs/old.md", "# Old\n"),
+            ]);
+            let inactive = kg.effective_inactive_docs();
+            assert!(inactive.contains("docs/new") && !inactive.contains("docs/old"));
+        }
     }
 }

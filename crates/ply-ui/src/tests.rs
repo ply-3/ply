@@ -7,7 +7,9 @@ use std::process::Command;
 
 use ply_ast::SymbolIndex;
 use ply_core::render::{BEGIN_MARKER, END_MARKER};
-use ply_core::{build_lock, load_lock, verify, write_lock_atomic, KnowledgeGraph, PlyConfig};
+use ply_core::{
+    build_lock, load_lock, verify, write_lock_atomic, DocStatus, KnowledgeGraph, PlyConfig,
+};
 
 use crate::snapshot::{build_snapshot, snapshot_for_repo, Inputs, NodeKind, Snapshot, State};
 
@@ -208,11 +210,8 @@ fn a_supersedes_note_cannot_hide_an_invalid_or_binding_doc() {
     for yaml in [
         "supersedes: old\nkind: contract",
         "supersedes: old\nauthority: binding",
-        "supersedes: old\nstatus: typo",
         "status: paused\ncategory: other\nkind: invariant",
         "status: paused\ncategory: other\nauthority: binding",
-        "status: paused\ncategory: other\nid: spec/test",
-        "status: paused\ncategory: other\nsupersedes: [adr/a]",
         "status: paused\nstatus: draft\ncategory: other",
         "supersedes: old\ntags: text",
         "supersedes: old\nsupersedes: [adr/b]",
@@ -223,6 +222,26 @@ fn a_supersedes_note_cannot_hide_an_invalid_or_binding_doc() {
     ] {
         repo.write("docs/a.md", &format!("---\n{yaml}\n---\n# A\n"));
         assert!(snapshot_for_repo(&repo.root).is_err(), "{yaml}");
+    }
+}
+
+/// A status that Ply doesn't know is no reason to refuse the page, if the doc
+/// can't use it to look in force or to retire a decision that is.
+#[test]
+fn an_unknown_status_stops_no_snapshot_and_retires_nothing() {
+    let repo = Repo::new("unknown-status");
+    repo.write("docs/a.md", &doc("adr/a", "adr", "accepted", "Earlier."));
+    for yaml in [
+        "status: paused\nsupersedes: [adr/a]",
+        "status: paused\ncategory: other\nsupersedes: [adr/a]",
+        "status: paused\nsupersedes: adr/a",
+        "status: paused\ncategory: other\nid: docs/b",
+    ] {
+        repo.write("docs/b.md", &format!("---\n{yaml}\n---\n# B\n"));
+        let snap = snapshot_for_repo(&repo.root).unwrap();
+        let find = |id: &str| snap.docs.iter().find(|d| d.id == id).unwrap();
+        assert_eq!(find("docs/b").status, DocStatus::Unknown, "{yaml}");
+        assert!(!find("adr/a").inactive, "{yaml}");
     }
 }
 
@@ -245,6 +264,41 @@ fn foreign_status_stays_visible_but_cannot_instruct_an_agent() {
     }
     repo.write("ply.toml", CONFIG);
     assert!(snapshot_for_repo(&repo.root).is_err());
+}
+
+/// A doc that Ply can't place isn't retired, so the board must not file it
+/// under the retired ones. A board without such a doc has no column for it.
+#[test]
+fn the_board_shows_a_status_that_ply_does_not_list_on_its_own() {
+    let repo = Repo::with_config("board-unknown");
+    let column = |status: &str| {
+        repo.write("docs/s.md", &doc("spec/s", "spec", status, "Text."));
+        let board = repo.snapshot(50).board;
+        let keys: Vec<_> = board.columns.iter().map(|c| c.key).collect();
+        let filled = board.columns.iter().find(|c| !c.cards.is_empty()).unwrap();
+        (keys.contains(&"unknown"), filled.key)
+    };
+    assert_eq!(column("on hold"), (true, "unknown"));
+    assert_eq!(column("rejected"), (false, "closed"));
+}
+
+/// Decision records often have fields that Ply doesn't know beside a status
+/// that it does. The page must show the decision as superseded, and not hide
+/// it among work that shipped.
+#[test]
+fn a_status_that_ply_can_read_is_kept_beside_foreign_fields() {
+    let repo = Repo::new("own-status");
+    for (status, shown) in [
+        ("superseded by ADR-2", DocStatus::Superseded),
+        ("rejected", DocStatus::Rejected),
+        ("on hold", DocStatus::Archived),
+    ] {
+        let text = format!("---\nnav_order: 1\nstatus: {status}\n---\n# One\n");
+        repo.write("docs/decisions/1.md", &text);
+        let snap = snapshot_for_repo(&repo.root).unwrap();
+        assert_eq!(snap.docs[0].status, shown, "{status}");
+        assert!(snap.docs[0].inactive);
+    }
 }
 
 /// Nobody chose the README as a doc. A README whose frontmatter is for

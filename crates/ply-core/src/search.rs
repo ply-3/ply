@@ -15,6 +15,7 @@ use crate::links::Files;
 use crate::lock::FileAnchors;
 use crate::parser::DocOutline;
 use crate::query::SCHEMA_VERSION;
+use crate::unread::{unread_markdown, UnreadMarkdown};
 use crate::{
     Authority, DocKind, DocStatus, Document, Evidence, KnowledgeGraph, PlyConfig, Relevance,
     RelevanceOrigin, View,
@@ -41,6 +42,8 @@ pub struct SearchOutput {
     pub query: String,
     pub searched_docs: usize,
     pub unlinked_docs: usize,
+    /// What the search didn't read, whatever the filters are.
+    pub unread_markdown: UnreadMarkdown,
     pub view: View,
     pub results: Vec<SearchHit>,
 }
@@ -55,6 +58,9 @@ pub struct SearchHit {
     pub excerpt: String,
     pub kind: DocKind,
     pub status: DocStatus,
+    /// See [`Document::declared_status`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_status: Option<String>,
     pub current: bool,
     /// Includes retirement through another doc's `supersedes` declaration.
     pub inactive: bool,
@@ -156,6 +162,7 @@ impl Ranked<'_> {
             excerpt: self.section.excerpt,
             kind: doc.kind,
             status: doc.status,
+            declared_status: doc.declared_status.clone(),
             current: source.place == Place::Current,
             inactive: source.place == Place::Inactive,
             authority: doc.authority,
@@ -365,6 +372,7 @@ impl Search {
             query: self.query.clone(),
             searched_docs,
             unlinked_docs,
+            unread_markdown: unread_markdown(root, &graph),
             view: View {
                 collapsed: None,
                 include_evidence: None,

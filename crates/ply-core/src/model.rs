@@ -1,7 +1,10 @@
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::de::value::{Error as ValueError, StrDeserializer};
+use serde::de::IntoDeserializer;
+use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::report::md_code;
 use crate::sources::Preset;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -79,19 +82,73 @@ pub enum DocStatus {
     Superseded,
     /// Shipped and kept for history, such as an archived OpenSpec change.
     Archived,
+    /// A proposal that the team turned down. MADR, a common template for
+    /// decision records, uses this status.
+    Rejected,
+    /// The frontmatter has a status that Ply doesn't list, such as `on hold`,
+    /// so Ply can't say that the doc is in force. Only [`DocStatus::read`]
+    /// returns it: no one can write it in a file.
+    #[serde(skip_deserializing)]
+    Unknown,
 }
 
 impl DocStatus {
     pub fn is_inactive(self) -> bool {
         matches!(
             self,
-            DocStatus::Superseded | DocStatus::Deprecated | DocStatus::Archived
+            DocStatus::Superseded
+                | DocStatus::Deprecated
+                | DocStatus::Archived
+                | DocStatus::Rejected
         )
+    }
+
+    /// The status with this name, in any case.
+    fn named(name: &str) -> Option<Self> {
+        let name = name.to_lowercase();
+        let name: StrDeserializer<'_, ValueError> = name.as_str().into_deserializer();
+        Self::deserialize(name).ok()
+    }
+
+    /// Reads a status that was written for another convention, such as
+    /// `Accepted` or MADR's `superseded by ADR-0123`. The first word decides,
+    /// unless the rest puts it in doubt. Then the status is `Unknown`:
+    ///
+    /// - A status in force can be followed only by a date and by the docs that
+    ///   the doc replaces. Any other text can take it back, as in `accepted,
+    ///   replaced by ADR-7` or `active until May`, and Ply can't tell.
+    /// - After any other status, the rest can't name one that disagrees, or
+    ///   say that only a part of the doc is meant.
+    pub fn read(text: &str) -> Self {
+        let text = without_link_targets(text);
+        let text = text.trim_start_matches(|c: char| !c.is_alphanumeric());
+        let end = text
+            .find(|c: char| !c.is_alphanumeric())
+            .unwrap_or(text.len());
+        let (first, rest) = text.split_at(end);
+        let Some(first) = Self::named(first) else {
+            return Self::Unknown;
+        };
+        let agrees = |word: &str| match Self::named(word) {
+            Some(other) => other == first || (first.is_inactive() && other.is_inactive()),
+            None => !word.to_lowercase().starts_with("part"),
+        };
+        let holds = if first.is_current() {
+            only_dates_or_replaces(rest)
+        } else {
+            words_of(rest).all(agrees)
+        };
+        if holds {
+            first
+        } else {
+            Self::Unknown
+        }
     }
 
     /// True when the doc says what holds now. A draft or a proposal says what
     /// might hold later, and a stale doc what held before. Both are live, so
-    /// agents still see them, after the current docs.
+    /// agents still see them, after the current docs. So is a doc whose status
+    /// Ply doesn't know.
     pub fn is_current(self) -> bool {
         match self {
             DocStatus::Accepted
@@ -104,7 +161,9 @@ impl DocStatus {
             | DocStatus::Stale
             | DocStatus::Deprecated
             | DocStatus::Superseded
-            | DocStatus::Archived => false,
+            | DocStatus::Archived
+            | DocStatus::Rejected
+            | DocStatus::Unknown => false,
         }
     }
 
@@ -121,6 +180,8 @@ impl DocStatus {
             DocStatus::Deprecated => "deprecated",
             DocStatus::Superseded => "superseded",
             DocStatus::Archived => "archived",
+            DocStatus::Rejected => "rejected",
+            DocStatus::Unknown => "unknown",
         }
     }
 
@@ -134,13 +195,140 @@ impl DocStatus {
             format!("{status}, not in force")
         }
     }
+
+    /// The label, followed by the author's words when they say more than the
+    /// status does. See [`Document::declared_status`]. The words are a code
+    /// span, so they can't pass for the fields that Ply prints beside them.
+    pub fn label_with(self, declared: Option<&str>) -> String {
+        match declared {
+            Some(words) => format!("{} ({})", self.label(), md_code(words)),
+            None => self.label(),
+        }
+    }
+}
+
+fn words_of(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+}
+
+/// `text` without the targets of its Markdown links, because a file's name,
+/// such as `0012-use-active-record.md`, says nothing about the status.
+fn without_link_targets(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((before, after)) = rest.split_once("](") {
+        let Some((_, after)) = after.split_once(')') else {
+            break;
+        };
+        out.push_str(before);
+        out.push(']');
+        rest = after;
+    }
+    out + rest
+}
+
+/// Whether the text after a status in force adds nothing but a date, or the
+/// docs that this one replaces: `(2026-01-02)`, or `; supersedes ADR-0045`.
+fn only_dates_or_replaces(rest: &str) -> bool {
+    let plain = |c: char| c.is_alphanumeric() || c.is_whitespace() || "()[],;:.-/#".contains(c);
+    let number = |word: &str| word.chars().all(|c| c.is_ascii_digit());
+    let mut replaces = false;
+    rest.chars().all(plain)
+        && words_of(rest).all(|word| match word.to_lowercase().as_str() {
+            "supersedes" | "replaces" => {
+                replaces = true;
+                true
+            }
+            "adr" | "and" => replaces,
+            "on" | "since" => !replaces,
+            word => number(word),
+        })
+}
+
+/// The `status` in a doc's frontmatter: what Ply takes it for, and what the
+/// author wrote.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeclaredStatus {
+    pub status: DocStatus,
+    /// The author's text, on one line and cut to a limit.
+    text: String,
+    /// Whether the text is the name of a status, in any case.
+    named: bool,
+}
+
+impl DeclaredStatus {
+    /// The author's text, when it isn't just the status's name.
+    pub fn words(&self) -> Option<&str> {
+        (!self.named).then_some(self.text.as_str())
+    }
+
+    /// Whether the text is the name of a status as Ply writes it.
+    pub fn is_exact(&self) -> bool {
+        self.named && self.text == self.status.as_str()
+    }
+
+    pub fn text(&self) -> &str {
+        &self.text
+    }
+}
+
+/// The most characters of the author's words that Ply repeats.
+const MAX_STATUS_WORDS: usize = 80;
+
+impl From<DocStatus> for DeclaredStatus {
+    fn from(status: DocStatus) -> Self {
+        Self {
+            status,
+            text: status.as_str().to_string(),
+            named: true,
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for DeclaredStatus {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        use serde_yaml::Value;
+
+        let (raw, scalar) = match Value::deserialize(deserializer)? {
+            Value::String(text) => (text, true),
+            Value::Bool(value) => (value.to_string(), true),
+            Value::Number(value) => (value.to_string(), true),
+            // A list or a mapping, which no reading of its words can place.
+            other => (serde_yaml::to_string(&other).unwrap_or_default(), false),
+        };
+        // The text goes to terminals and into agent context, so it stays on
+        // one line, and nothing in it can reorder the text around it.
+        let line: String = (raw.trim().chars())
+            .map(|c| match c {
+                '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => '\u{FFFD}',
+                c if c.is_control() => ' ',
+                c => c,
+            })
+            .collect();
+        let mut text: String = line.chars().take(MAX_STATUS_WORDS).collect();
+        if text.len() < line.len() {
+            text.push('…');
+        }
+        let named = DocStatus::named(raw.trim());
+        let status = match named {
+            Some(status) => status,
+            None if scalar => DocStatus::read(&raw),
+            None => DocStatus::Unknown,
+        };
+        Ok(Self {
+            status,
+            text,
+            named: named.is_some(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocFrontmatter {
     pub id: Option<String>,
     pub kind: Option<DocKind>,
-    pub status: Option<DocStatus>,
+    pub status: Option<DeclaredStatus>,
     pub authority: Option<Authority>,
     #[serde(default)]
     pub owners: Vec<String>,
@@ -239,6 +427,10 @@ pub struct Document {
     /// folder whose frontmatter isn't Ply's. `ply check` explains it in a note.
     #[serde(skip)]
     pub unread_frontmatter: Option<String>,
+    /// The `status` as the author wrote it, when it's more than the name of a
+    /// status: `superseded by ADR-0123`, or `on hold`, which Ply doesn't list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declared_status: Option<String>,
 }
 
 fn locked_by_default() -> bool {
@@ -269,12 +461,15 @@ impl Document {
 
     /// True when this doc has standing to retire another doc via `supersedes:`.
     ///
-    /// Inactive docs, scratch/ephemeral docs, and unaccepted drafts or proposals
-    /// cannot silently retire active docs through a one-way `supersedes:` link.
+    /// Inactive docs, scratch/ephemeral docs, unaccepted drafts or proposals, and
+    /// docs whose status Ply doesn't know cannot silently retire active docs through a one-way `supersedes:` link.
     pub fn can_supersede(&self) -> bool {
         !self.is_inactive()
             && self.kind != DocKind::Scratch
             && self.authority != Authority::Ephemeral
-            && !matches!(self.status, DocStatus::Draft | DocStatus::Proposed)
+            && !matches!(
+                self.status,
+                DocStatus::Draft | DocStatus::Proposed | DocStatus::Unknown
+            )
     }
 }

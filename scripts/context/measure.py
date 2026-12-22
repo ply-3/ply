@@ -33,7 +33,9 @@ import subprocess
 import sys
 
 CURRENT = {"active", "accepted", "approved", "implemented", "verified"}
-STATUSES = CURRENT | {"draft", "proposed", "stale", "superseded", "deprecated", "archived"}
+STATUSES = CURRENT | {
+    "draft", "proposed", "stale", "superseded", "deprecated", "archived", "rejected", "unknown",
+}
 # The extensions that Ply's language adapters own, in crates/ply-ast/src/lang.
 INDEXED = {
     ".rs", ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs",
