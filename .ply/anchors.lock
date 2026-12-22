@@ -1,6 +1,6 @@
 {"ply_lock":5}
 {"doc":"contract/pages","text":"a4dd65401ba7d7b2","rules":"doc-3"}
-{"doc":"inv/agent-authority-boundaries","text":"87248c147788ed6a","rules":"doc-3"}
+{"doc":"inv/agent-authority-boundaries","text":"6b982e01d5050622","rules":"doc-3"}
 {"doc":"inv/zero-ceremony","text":"ebcb989fa8667fec","rules":"doc-3"}
 {"bind":"adr/002-lock-as-ledger-and-evidence-tiers","anchor":"sym:SymbolIndex::build_from_repo","symbol":"ply_ast::SymbolIndex::build_from_repo","sig":"18f625d552f9744e","body":"daab5b98827c632a","rules":"rust-1","src":"bcef115791d922f5"}
 {"bind":"adr/002-lock-as-ledger-and-evidence-tiers","anchor":"sym:SymbolIndex::resolve","symbol":"ply_ast::SymbolIndex::resolve","sig":"829d60c71672615b","body":"87ec9c46544fc993","rules":"rust-1","src":"5cafc9fcd08b77e2"}
@@ -38,6 +38,7 @@
 {"bind":"inv/agent-authority-boundaries","anchor":"sym:KnowledgeGraph::compile_context","symbol":"ply_core::graph::KnowledgeGraph::compile_context","sig":"8f557c28ebd9b586","body":"9b7a7c0d4557833c","rules":"rust-1","src":"51215a788dd053f8"}
 {"bind":"inv/agent-authority-boundaries","anchor":"test:archived_docs_never_reach_the_agent","symbol":"ply_core::graph::tests::archived_docs_never_reach_the_agent","sig":"cab9240d06ca8ff1","body":"f5c971072eee41a6","rules":"rust-1","src":"1c7856dde808642f"}
 {"bind":"inv/agent-authority-boundaries","anchor":"test:invariant_and_contract_slices_are_never_agent_editable","symbol":"ply_core::graph::tests::invariant_and_contract_slices_are_never_agent_editable","sig":"57823dee08c70bc2","body":"7673d15437fc7119","rules":"rust-1","src":"82cd6b6e8a72defc"}
+{"bind":"inv/agent-authority-boundaries","anchor":"test:rejected_docs_never_reach_the_agent","symbol":"ply_core::graph::tests::rejected_docs_never_reach_the_agent","sig":"82477e18d80dc8eb","body":"4ecf8acec5eb5e33","rules":"rust-1","src":"f2f8ae56a2c70193"}
 {"bind":"inv/agent-authority-boundaries","anchor":"test:scratch_docs_are_excluded_by_default","symbol":"ply_core::graph::tests::scratch_docs_are_excluded_by_default","sig":"691f8ec99bbb9d77","body":"ec8534fd8c00c968","rules":"rust-1","src":"9c54e3a7f80e9ba4"}
 {"bind":"inv/agent-authority-boundaries","anchor":"test:superseded_and_deprecated_docs_never_reach_the_agent","symbol":"ply_core::graph::tests::superseded_and_deprecated_docs_never_reach_the_agent","sig":"6ea356a49ac75342","body":"0289106f0324cf30","rules":"rust-1","src":"3259409cb2c6491b"}
 {"bind":"inv/zero-ceremony","anchor":"sym:PlyConfig::load_or_default","symbol":"ply_core::config::PlyConfig::load_or_default","sig":"5c563f45b071160b","body":"aab2da86296aaf30","rules":"rust-1","src":"fd1b824584e5ccc8"}

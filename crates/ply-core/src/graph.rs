@@ -200,7 +200,7 @@ pub struct CompiledContext {
     /// docs that govern the target files, and the list of omitted docs.
     pub over_budget: bool,
     pub naive_repo_doc_tokens: usize,
-    /// Docs that are superseded, deprecated, or archived.
+    /// Docs that are superseded, deprecated, rejected, or archived.
     pub pruned_inactive_docs: usize,
     /// Active docs that `exclude_kinds` left out. None of them is binding.
     pub excluded_docs: usize,
@@ -1400,6 +1400,20 @@ mod tests {
         );
         assert_eq!(ids(&ctx), vec!["inv/live"]);
         assert_eq!(ctx.pruned_inactive_docs, 3);
+        assert!(ctx.omitted.is_empty());
+    }
+
+    /// Rule 1 of `inv/agent-authority-boundaries`: the team turned a rejected
+    /// proposal down, so an agent must not build it, even when the doc is
+    /// binding and anchors the code being edited.
+    #[test]
+    fn rejected_docs_never_reach_the_agent() {
+        let anchored = "[[sym:Billing::charge]]";
+        let live = doc("inv/live", "invariant", "", anchored);
+        let rejected = doc("inv/no", "invariant", "status: rejected\n", anchored);
+        let ctx = compile(&[("docs/a.md", &live), ("docs/b.md", &rejected)], 6000);
+        assert_eq!(ids(&ctx), vec!["inv/live"]);
+        assert_eq!(ctx.pruned_inactive_docs, 1);
         assert!(ctx.omitted.is_empty());
     }
 
