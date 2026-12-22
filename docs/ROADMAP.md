@@ -9,7 +9,7 @@ tags: ["roadmap"]
 
 # Roadmap
 
-The [founding principle](adrs/008-founding-principle.md) guides what we build and how we review it.
+Use [ADR-008](adrs/008-founding-principle.md) to choose what to build. Which task gets easier in a tool people already use? What would bring them back for the next change if they could take their work elsewhere?
 
 This page lists what Ply shipped, what comes next and what gates it, later work, failure modes to guard against, and what is out of scope. See the [latest release](https://github.com/ply-3/ply/releases/latest). Other version labels name milestones, not releases.
 

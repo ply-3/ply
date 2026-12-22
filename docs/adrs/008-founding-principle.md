@@ -13,7 +13,17 @@ tags: ["adoption", "trust", "review"]
 
 ## Decision
 
-Use this principle to choose, design and review work. Consider the person trying Ply alone, the teammate checking a result and the organization responsible for the information. When their needs conflict, explain the tradeoff and how someone can verify the outcome.
+Apply the founding principle to every product, design and engineering decision. Consider the person trying Ply alone, the teammate checking a result and the organization responsible for the information. When their needs conflict, explain the tradeoff and how someone can verify the outcome.
+
+## Five principles for decisions
+
+1. **Meet people where they work.** Bring the relevant passage to the editor, agent or pull request where someone is changing code. Let the team keep its existing tools.
+2. **Deliver value immediately.** Start with a real question about the checkout. Give a useful answer before asking the user to initialize a project or annotate files.
+3. **Eliminate unnecessary effort.** Regenerate facts that follow from code. When a change calls a decision into question, show the affected passage and leave the judgment to its owner.
+4. **Give customers complete freedom.** Keep local work offline, formats open and Markdown readable after removal. A team must be able to keep its knowledge without a subscription or a multi-year commitment.
+5. **Earn their decision to stay.** Show how a later edit benefits from an earlier review. For instance, a second agent should find the reason for a constraint without asking its author to repeat it.
+
+**If customers could take all their work elsewhere today at no cost, what would make them choose to stay?**
 
 ## What to look for in a change
 

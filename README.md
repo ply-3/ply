@@ -2,6 +2,8 @@
 
 <a name="founding-principle"></a>**Ply³ should be as easy to adopt as an individual tool, as trustworthy as critical infrastructure, and as valuable as the collective knowledge of an organization.**
 
+[How we apply our founding principle](docs/adrs/008-founding-principle.md#five-principles-for-decisions)
+
 Ply³ (Ply Cubed) ships the `ply` command.
 
 > **When a pull request changes code that your docs describe, Ply shows the reviewer which docs.**

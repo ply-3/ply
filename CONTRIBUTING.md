@@ -17,7 +17,7 @@ To build Ply and run its checks, install the following tools:
 
 ## Make a change
 
-Use the [founding principle](docs/adrs/008-founding-principle.md) when proposing or reviewing a change. What can someone do on a first run? How can they check the result and control their data? What will a teammate learn when the code changes again?
+Use the [five principles in ADR-008](docs/adrs/008-founding-principle.md#five-principles-for-decisions) when proposing or reviewing a change. Show how someone gets a useful result in their existing workflow. What can they verify, what manual work goes away and what can a teammate reuse? If they remove Ply, can they still use their work? Explain any tradeoff and how you tested it in the pull request.
 
 1. Before you edit a file in `crates/`, read the docs that govern it:
 
