@@ -298,15 +298,25 @@ fn outer_attributes<'t>(preceding: &[Node<'t>]) -> Vec<Node<'t>> {
     attributes
 }
 
-/// True when an item's attributes include `#[test]` or a path attribute that
-/// ends in `test`, such as `#[tokio::test]`.
+/// The attributes that make a function a test without a `#[test]` beside
+/// them, by the last segment of their path: `#[test]` and `#[tokio::test]`,
+/// and the macros of the crates `rstest`, `test-case`, `wasm-bindgen-test`,
+/// and `quickcheck_macros`, which write the `#[test]` themselves.
+const TEST_ATTRIBUTES: &[&str] = &[
+    "test",
+    "rstest",
+    "test_case",
+    "wasm_bindgen_test",
+    "quickcheck",
+];
+
+/// True when an item's attributes include one of [`TEST_ATTRIBUTES`].
 fn has_test_attribute(attributes: &[Node], cx: &Collector<'_>) -> bool {
     attributes.iter().any(|n| {
         attribute_path(cx.text(*n))
             .rsplit("::")
             .next()
-            .map(str::trim)
-            == Some("test")
+            .is_some_and(|name| TEST_ATTRIBUTES.contains(&name.trim()))
     })
 }
 

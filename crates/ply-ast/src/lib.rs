@@ -1876,6 +1876,58 @@ mod tests {
         assert_eq!(idx.resolve_test("tests::helper"), Resolution::Missing);
     }
 
+    /// These macros write the `#[test]` themselves, so a team that uses them
+    /// has tests with no `#[test]` in the source. A doc must be able to cite
+    /// one as evidence, and must not be able to cite what only supports it.
+    #[test]
+    fn test_macros_mark_a_function_as_a_test() {
+        let idx = index(
+            r#"
+#[rstest]
+fn with_a_fixture(store: Store) {}
+
+#[rstest::rstest]
+#[case(1)]
+#[case::large(100)]
+fn with_cases(#[case] amount: u64) {}
+
+#[test_case(1; "one")]
+fn with_a_named_case(amount: u64) {}
+
+#[wasm_bindgen_test]
+fn in_a_browser() {}
+
+#[quickcheck]
+fn for_any_input(amount: u64) -> bool { true }
+
+#[fixture]
+fn store() -> Store { Store }
+
+#[rstest_reuse::apply(template)]
+fn applied(amount: u64) {}
+
+#[cfg(test)]
+fn helper() {}
+"#,
+        );
+        for name in [
+            "with_a_fixture",
+            "with_cases",
+            "with_a_named_case",
+            "in_a_browser",
+            "for_any_input",
+        ] {
+            let Resolution::Unique(test) = idx.resolve_test(name) else {
+                panic!("`{name}` is not a test");
+            };
+            // A lock that recorded the function as a `sym` anchor stays valid.
+            assert_eq!(idx.resolve(name), Resolution::Unique(test));
+        }
+        for name in ["store", "applied", "helper"] {
+            assert_eq!(idx.resolve_test(name), Resolution::Missing, "{name}");
+        }
+    }
+
     #[test]
     fn rename_hint_requires_a_unique_body() {
         let idx = index("pub fn a() { 1 + 2; }\npub fn b() {}\npub fn c() {}\n");

@@ -4,6 +4,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 
 ## Unreleased
 
+- **Tests from Rust test macros**: a function with `#[rstest]`, `#[test_case]`, `#[wasm_bindgen_test]`, or `#[quickcheck]` and no `#[test]` is a test, so a doc can cite it with a `test` anchor. A `sym` anchor to such a function still resolves, and its hashes don't change.
+
 ## 0.3.0 (2026-12-23)
 
 - Try Ply with `npx ply3`, or use `npm install -g ply3` to install the `ply` command. The npm package includes the native binaries and runs without install scripts.
