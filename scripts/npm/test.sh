@@ -11,6 +11,8 @@ export npm_config_offline=true
 export npm_config_ignore_scripts=true
 export npm_config_audit=false
 export npm_config_fund=false
+# Try the exact tarball before the global installation can provide a shim.
+[[ "$(npx --yes --package="$archive" ply --version)" == "ply $version" ]]
 npm install --global --prefix "$work/prefix" "$archive"
 case "$(node -p process.platform)" in
   win32) ply="$work/prefix/ply.cmd" ;;
