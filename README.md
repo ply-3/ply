@@ -38,7 +38,28 @@ Ply doesn't judge whether a doc is still true. It reports that the code a doc ci
 
 ## Install
 
-On Linux or macOS, install the latest [release](https://github.com/ply-3/ply/releases). You don't need Rust:
+With Node.js 18 or later and npm, try Ply from the root of one repository. It reads your checkout without changing it. You don't need a Ply account, Rust or a configuration file.
+
+```sh
+npx ply3
+```
+
+Run `npx ply3 graph` for a terminal summary or `npx ply3 ui` for an interactive graph at the local address it prints. If you keep several repositories in a parent folder, run the command inside one of them or pass `--root path/to/repo`.
+
+The [npm package](https://www.npmjs.com/package/ply3) is `ply3`. It includes the native CLI for macOS and Linux on ARM64 and x64, and Windows on x64. To use the `ply` command in the examples below, install it once.
+
+```sh
+npm install -g ply3
+ply graph
+```
+
+Use `npm uninstall -g ply3` to remove it. If you already installed a standalone copy, keep one installation on your PATH.
+
+### Standalone binaries
+
+**Windows x64** — Download [the Windows ZIP](https://github.com/ply-3/ply/releases/latest/download/ply-x86_64-pc-windows-msvc.zip) from the [latest release](https://github.com/ply-3/ply/releases/latest). Extract `ply.exe` into a folder on your PATH. Open a new terminal in your repository and run `ply graph`. You can also run `ply.exe` directly from PowerShell with its full path.
+
+**macOS and Linux** — Run the installer without Node.js or Rust.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ply-3/ply/main/scripts/install.sh | sh
@@ -383,21 +404,21 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ply-3/ply@v0.2.0
+      - uses: ply-3/ply@v0.3.0
 ```
 
 The action needs the full history to find the merge base, so `fetch-depth: 0` is required. If the checkout is shallow, the action fails and says so. The action doesn't push or fetch, so `persist-credentials: false` keeps the token out of `.git/config` and costs nothing.
 
-The action runs with a token that can write pull request comments. A tag can be moved. To make sure that a later push to the action can't change what runs in your repository, replace `v0.2.0` with a commit SHA. The action then builds `ply` from source. The action pins its own dependencies to commit SHAs for the same reason.
+The action runs with a token that can write pull request comments. A tag can be moved. To make sure that a later push to the action can't change what runs in your repository, replace `v0.3.0` with a commit SHA. The action then builds `ply` from source. The action pins its own dependencies to commit SHAs for the same reason.
 
 The action gets `ply` in one of two ways:
 
-- **Release tag**: if you pin the action to a release tag, such as `ply-3/ply@v0.2.0`, it downloads the prebuilt binary for that tag and checks its SHA-256 checksum. The release workflow builds binaries for Linux and macOS on x86_64 and ARM64.
+- **Release tag**: if you pin the action to a release tag, such as `ply-3/ply@v0.3.0`, it downloads the prebuilt binary for that tag and checks its SHA-256 checksum. The release workflow builds binaries for Linux and macOS on x86_64 and ARM64.
 - **Branch or commit**: if you pin the action to a branch or a commit SHA, it builds `ply` from that source with the pinned Rust toolchain. The runner caches the binary by a hash of the source, so the build runs once for each version. It also caches the compiled dependencies by `Cargo.lock` and the toolchain, so a new version recompiles only Ply's own crates.
 
 GitHub scopes a cache to the branch that saved it, and a pull request can also restore caches from its base branch. A run on a pull request alone never fills the cache for the next pull request. To share it, also run the workflow on pushes to the default branch, with `base: ${{ github.event.before }}` and `comment: false` for that event. This repository's [`ply-report.yml`](.github/workflows/ply-report.yml) does that.
 
-Windows runners aren't supported.
+The PR report Action requires a Linux or macOS runner. The standalone CLI and npm package also run on Windows x64.
 
 The action accepts the following inputs:
 
@@ -486,7 +507,7 @@ For the technical design, see [docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md).
 
 ## Status and roadmap
 
-The latest release is [`v0.2.0`](https://github.com/ply-3/ply/releases/tag/v0.2.0). In the roadmap and the specs, version labels such as v0.4 name milestones, not releases.
+The latest release is [`v0.3.0`](https://github.com/ply-3/ply/releases/tag/v0.3.0). In the roadmap and the specs, version labels such as v0.4 name milestones, not releases.
 
 The roadmap is in [docs/ROADMAP.md](./docs/ROADMAP.md). It lists what shipped on `main`, the next deliverables in build order with the gate for each, later work, and what is out of scope. It also gives the state of every spec step: shipped, next, later, or dropped.
 

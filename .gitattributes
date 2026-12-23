@@ -1,0 +1,7 @@
+# Shell scripts run under Git Bash as well as Unix shells. Keep the tools
+# that read version pins and the pins themselves on the same line endings.
+*.sh text eol=lf
+*.toml text eol=lf
+# An embedded multi-line string is a source token. Use the same bytes on
+# every checkout of this repository so those tokens match the reviewed lock.
+*.rs text eol=lf

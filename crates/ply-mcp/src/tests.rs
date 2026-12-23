@@ -211,7 +211,7 @@ impl Folders {
     }
 
     fn uri(&self, folder: &str) -> String {
-        format!("file://{}", self.path(folder))
+        crate::roots::uri(&self.top.join(folder))
     }
 }
 
