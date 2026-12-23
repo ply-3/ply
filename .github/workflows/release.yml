@@ -42,19 +42,14 @@ jobs:
         include:
           - target: x86_64-unknown-linux-musl
             os: ubuntu-latest
-            native: true
           - target: aarch64-unknown-linux-musl
             os: ubuntu-24.04-arm
-            native: true
           - target: aarch64-apple-darwin
             os: macos-latest
-            native: true
           - target: x86_64-apple-darwin
-            os: macos-latest
-            native: false
+            os: macos-15-intel
           - target: x86_64-pc-windows-msvc
             os: windows-latest
-            native: true
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -81,7 +76,6 @@ jobs:
           CC_aarch64_unknown_linux_musl: musl-gcc
         run: cargo build --release --locked -p ply-cli --target ${{ matrix.target }}
       - name: Check the binary against this repository
-        if: matrix.native
         run: |
           target/${{ matrix.target }}/release/ply --version
           target/${{ matrix.target }}/release/ply check --strict
@@ -92,7 +86,8 @@ jobs:
           $asset = "ply-${{ matrix.target }}.zip"
           Compress-Archive -Path "target/${{ matrix.target }}/release/ply.exe" -DestinationPath $asset
           $hash = (Get-FileHash $asset -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  $asset" | Set-Content "$asset.sha256" -Encoding ascii
+          # shasum on the packaging host reads a trailing CR as part of the name.
+          "$hash  $asset`n" | Set-Content "$asset.sha256" -Encoding ascii -NoNewline
       - name: Package Unix
         if: runner.os != 'Windows'
         run: |
@@ -208,8 +203,8 @@ jobs:
 
   # Installs the release that publish just created, the way the action does for
   # a caller that pins `ply-3/ply@<tag>`, on each supported Action runner.
-  # Windows CLI downloads are checked separately. CI runs the action only as `uses: ./`, which builds from
-  # source, so this job is the only automated run of the download.
+  # Windows CLI downloads are checked separately. CI only runs the Action
+  # from source, so this job exercises its release install path.
   verify-release:
     needs: publish
     if: github.event_name == 'push'
