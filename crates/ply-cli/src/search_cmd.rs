@@ -117,7 +117,10 @@ fn show_outside(output: &SearchOutput) {
         );
         let status = (hit.status)
             .map(|status| format!(" · {}", status.label_with(hit.declared_status.as_deref())));
-        println!("  outside the doc roots{}", status.unwrap_or_default());
+        println!(
+            "  outside the doc roots{}",
+            display(&status.unwrap_or_default())
+        );
         println!("  {}", ply_core::format_relevance(&hit.relevance));
         println!("  {}", display(&hit.excerpt));
     }

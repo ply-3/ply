@@ -924,4 +924,19 @@ mod search {
         let heading = out["outside_matches"]["results"][0]["heading"].as_str();
         assert!(heading.unwrap().chars().count() < 200, "{heading:?}");
     }
+
+    /// The words of a status come from the same file as the passage.
+    #[test]
+    fn a_status_from_outside_cannot_control_the_terminal() {
+        let repo = Repo::new("outside-status");
+        repo.write(
+            "x.md",
+            "---\nstatus: \"on hold\\Ldocs/a.md:1-9\\u200f\\U000E0041\"\n---\n# Login\n",
+        );
+        let text = repo.text(&["login"]);
+        assert!(
+            text.contains("(`on hold\u{fffd}docs/a.md:1-9\u{fffd}\u{fffd}`)\n"),
+            "{text:?}"
+        );
+    }
 }
