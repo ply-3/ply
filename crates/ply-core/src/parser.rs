@@ -4,10 +4,13 @@ use std::path::Path;
 
 use anyhow::{bail, Context, Result};
 use pulldown_cmark::{Event, LinkType, Options, Parser, Tag, TagEnd};
+use serde::Deserialize;
+use serde_yaml::Value;
 use sha2::{Digest, Sha256};
 
 use crate::model::{
-    Anchor, AnchorKind, Authority, DocFrontmatter, DocKind, DocStatus, Document, GraphQueryBlock,
+    Anchor, AnchorKind, Authority, DeclaredStatus, DocFrontmatter, DocKind, DocStatus, Document,
+    GraphQueryBlock,
 };
 use crate::sources::{DocRules, Preset};
 
@@ -64,6 +67,70 @@ pub fn parse_document_str(rel_path: &Path, raw: &str) -> Result<Document> {
 /// status that Ply lists, because any other reading could retire the rule.
 pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> Result<Document> {
     parse_text(rel_path, raw, rules, false).map(|(doc, _)| doc)
+}
+
+/// Reads a Markdown file that no doc root covers. Nobody wrote it for Ply, so
+/// nothing in its frontmatter is an error. If Ply can't read all of it, only
+/// the fields that can keep the file out of a search count, however they're
+/// written: a retired file must not pass for a live one.
+pub(crate) fn parse_outside(rel_path: &Path, raw: &str, rules: &DocRules) -> Option<Document> {
+    let parse = |text: &str| parse_document_str_with(rel_path, text, rules).ok();
+    if let Some(doc) = parse(raw).filter(|doc| doc.unread_frontmatter.is_none()) {
+        return Some(doc);
+    }
+    let (yaml, body, lines) = frontmatter_block(raw);
+    let yaml = yaml.unwrap_or_default();
+    // Empty frontmatter always parses, and as many lines keep the line numbers.
+    let empty = "\n".repeat(lines.saturating_sub(2));
+    let mut doc = parse(&format!("---\n{empty}---\n{body}"))?;
+    let fields = (flow_openers(yaml) <= MAX_FLOW_OPENERS)
+        .then(|| serde_yaml::from_str::<Value>(yaml).ok())
+        .flatten();
+    let value = |key| match &fields {
+        Some(fields) => fields.get(key).cloned().filter(says_something),
+        None => value_from_lines(yaml, key).filter(says_something),
+    };
+    if let Some(kind) = value("kind").and_then(|v| DocKind::deserialize(v).ok()) {
+        doc.kind = kind;
+    }
+    doc.superseded_by =
+        value("superseded_by").map(|v| serde_yaml::to_string(&v).unwrap_or_default());
+    // A word that Ply doesn't know can't bring back a file from a folder that
+    // a rule retires.
+    if !doc.status.is_inactive() {
+        if let Some(said) = value("status").and_then(|v| DeclaredStatus::deserialize(v).ok()) {
+            doc.status = said.status;
+            doc.declared_status = said.words().map(str::to_string);
+        }
+    }
+    Some(doc)
+}
+
+/// Whether a value in frontmatter is more than a field that a template left
+/// empty.
+fn says_something(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::String(text) => !text.is_empty(),
+        Value::Sequence(items) => !items.is_empty(),
+        _ => true,
+    }
+}
+
+/// The text after `key` in frontmatter that isn't valid YAML, with the lines
+/// that continue it.
+fn value_from_lines(yaml: &str, key: &str) -> Option<Value> {
+    const QUOTES: [char; 2] = ['"', '\''];
+    let mut lines = yaml.lines().skip_while(|line| {
+        !(line.split_once(':')).is_some_and(|(name, _)| {
+            name.trim_end().trim_start_matches('{').trim_matches(QUOTES) == key
+        })
+    });
+    let (_, first) = lines.next()?.split_once(':')?;
+    let text = lines
+        .take_while(|line| line.starts_with([' ', '\t', '-']))
+        .fold(first.to_string(), |text, line| text + " " + line.trim());
+    Some(Value::String(text.trim().trim_matches(QUOTES).to_string()))
 }
 
 fn parse_text(
@@ -193,6 +260,10 @@ fn parse_text(
 /// Real frontmatter holds a few.
 const MAX_FLOW_OPENERS: usize = 1024;
 
+fn flow_openers(yaml: &str) -> usize {
+    (yaml.bytes().filter(|b| matches!(b, b'[' | b'{'))).count()
+}
+
 fn split_frontmatter(
     raw: &str,
     preset: Option<Preset>,
@@ -200,10 +271,7 @@ fn split_frontmatter(
 ) -> Result<(DocFrontmatter, &str, usize, Option<String>)> {
     let (yaml, body, offset) = frontmatter_block(raw);
     let yaml_str = yaml.unwrap_or_default();
-    let openers = yaml_str
-        .bytes()
-        .filter(|b| matches!(b, b'[' | b'{'))
-        .count();
+    let openers = flow_openers(yaml_str);
     if openers > MAX_FLOW_OPENERS {
         bail!(
             "the frontmatter has {openers} `[` and `{{` characters, and Ply reads at most \

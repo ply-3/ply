@@ -10,6 +10,7 @@ description = "Core Markdown epistemic parser, semantic anchor extractor, knowle
 [dependencies]
 anyhow.workspace = true
 hex.workspace = true
+ignore.workspace = true
 petgraph.workspace = true
 ply-ast.workspace = true
 pulldown-cmark.workspace = true

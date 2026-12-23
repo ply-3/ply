@@ -37,6 +37,10 @@ mod search {
                 .unwrap()
         }
 
+        fn text(&self, args: &[&str]) -> String {
+            String::from_utf8(self.run(args).stdout).unwrap()
+        }
+
         fn search(&self, args: &[&str]) -> Value {
             let mut args = args.to_vec();
             args.push("--json");
@@ -480,16 +484,19 @@ mod search {
     }
 
     /// An agent took "nothing matches" for "no doc exists" when the doc was in
-    /// a folder that Ply doesn't read, and made up its own rule.
+    /// a folder that Ply doesn't read, and made up its own rule. The names of
+    /// the folders leave the search to the reader, so Ply does it.
     #[test]
-    fn a_search_names_the_markdown_that_it_did_not_read() {
-        let repo = Repo::new("unread");
-        repo.write("docs/a.md", "# Billing\n");
-        repo.write("spec/one.md", "# Retry limit\n");
-        repo.write("spec/two.md", "# Retry delay\n");
+    fn a_search_lists_a_match_that_is_outside_the_doc_roots() {
+        let repo = Repo::new("outside-list");
+        repo.write("docs/a.md", "# Billing\n\nA retry costs money.\n");
+        repo.write(
+            "spec/limits.md",
+            "# Limits\n\n## Retry limit\n\nThree in a day.\n",
+        );
+        repo.write("spec/two.md", "# Delay\n\nOne limit.\n");
         repo.write("STYLE.md", "# Style\n");
-        let out = repo.search(&["retry"]);
-        assert_eq!(out["view"]["matched"], 0);
+        let out = repo.search(&["retry limit"]);
         assert_eq!(
             out["unread_markdown"],
             serde_json::json!({
@@ -498,22 +505,362 @@ mod search {
                 "more_places": 0,
             })
         );
-        let text = String::from_utf8(repo.run(&["retry"]).stdout).unwrap();
-        let notice = "3 Markdown files outside the doc roots: spec (2), STYLE.md";
+        // `spec/two.md` matches as many words as the best doc, but not more.
+        assert_eq!(out["outside_matches"]["files"], 2);
+        assert_eq!(
+            out["outside_matches"]["results"][0],
+            serde_json::json!({
+                "path": "spec/limits.md",
+                "heading": "## Retry limit",
+                "start_line": 3,
+                "end_line": 5,
+                "excerpt": "Three in a day.",
+                "relevance": [{"origin": "search", "detail": "limit retry"}],
+            })
+        );
+        // The file isn't a doc, so it's in no count and no result.
+        assert_eq!(out["searched_docs"], 1);
+        assert_eq!(out["view"]["matched"], 1);
+        assert_eq!(out["results"][0]["path"], "docs/a.md");
+        let text = repo.text(&["retry limit"]);
+        let at = |part: &str| text.find(part).unwrap_or_else(|| panic!("{part}: {text}"));
+        assert!(at("2 of 3 Markdown files match as many words") < at("spec/limits.md:3-5"));
+        assert!(at("spec/limits.md:3-5") < at("spec/two.md:1-3"));
+        assert!(at("spec/two.md:1-3") < at("docs/a.md:1-3"));
+
+        // A file that matches fewer words than a doc does is noise.
+        repo.write("docs/b.md", "# Retry limit\n");
+        let out = repo.search(&["retry limit"]);
+        assert_eq!(out["outside_matches"]["files"], 1);
+        repo.write("docs/b.md", "# Retry limit delay\n");
+        let out = repo.search(&["retry limit delay"]);
+        assert_eq!(out["outside_matches"]["files"], 0);
+        let text = repo.text(&["retry limit delay"]);
+        let notice = "No match as close as the best section of a doc in 3 Markdown files outside the doc roots: spec (2), STYLE.md";
         assert!(text.contains(notice), "{text}");
-        // A search that finds something can still miss the doc that decides.
-        let found = String::from_utf8(repo.run(&["billing"]).stdout).unwrap();
-        let at = |text: &str| found.find(text).expect(text);
-        assert!(at(notice) < at("docs/a.md:1"), "{found}");
+        let text = repo.text(&["invoice"]);
+        assert!(text.contains("No match in 3 Markdown files"), "{text}");
 
         repo.write(
             "ply.toml",
             "[project]\ndocs = [\"docs\", \"spec\", \"STYLE.md\"]\n",
         );
-        let out = repo.search(&["retry"]);
-        assert_eq!(out["view"]["matched"], 2);
+        let out = repo.search(&["retry limit"]);
+        assert_eq!(out["view"]["matched"], 4);
         assert_eq!(out["unread_markdown"]["files"], 0);
-        let text = String::from_utf8(repo.run(&["retry"]).stdout).unwrap();
-        assert!(!text.contains("Not searched"), "{text}");
+        assert_eq!(out["outside_matches"]["files"], 0);
+        let text = repo.text(&["retry limit"]);
+        assert!(!text.contains("outside the doc roots"), "{text}");
+    }
+
+    /// The list says where to look, so one long changelog must not fill it.
+    #[test]
+    fn the_list_from_outside_holds_the_best_section_of_three_files() {
+        let repo = Repo::new("outside-most");
+        repo.write("CHANGES.md", &"# Retry\n\nAdded a retry.\n\n".repeat(9));
+        repo.write("a.md", "Text\n\n# Other\n\nretry\n\n# The retry\n\nYes.\n");
+        for name in ["b", "c", "d"] {
+            repo.write(&format!("{name}.md"), "A retry.\n");
+        }
+        let out = repo.search(&["retry"]);
+        assert_eq!(out["outside_matches"]["files"], 5);
+        let results = out["outside_matches"]["results"].as_array().unwrap();
+        let found: Vec<_> = (results.iter())
+            .map(|r| (r["path"].as_str().unwrap(), r["start_line"].as_u64()))
+            .collect();
+        // A word in the heading ranks first, as it does in the results.
+        let expected = [
+            ("CHANGES.md", Some(1)),
+            ("a.md", Some(7)),
+            ("b.md", Some(1)),
+        ];
+        assert_eq!(found, expected);
+    }
+
+    /// Threads share the files, and a large repository must not lose a share.
+    #[test]
+    fn every_file_outside_the_doc_roots_is_searched() {
+        let repo = Repo::new("outside-many");
+        for i in 0..300 {
+            repo.write(&format!("notes/{i:03}.md"), "A retry.\n");
+        }
+        repo.write("notes/zzz.md", "# The retry\n");
+        let out = repo.search(&["retry"]);
+        assert_eq!(out["outside_matches"]["files"], 301);
+        let results = &out["outside_matches"]["results"];
+        assert_eq!(results[0]["path"], "notes/zzz.md");
+        assert_eq!(results[1]["path"], "notes/000.md");
+    }
+
+    /// Ply doesn't bring back what a team retired because the file is in
+    /// another folder, or because its frontmatter is written for another tool.
+    #[test]
+    fn a_retired_file_outside_the_doc_roots_stays_out() {
+        let repo = Repo::new("outside-retired");
+        repo.write("ply.toml", "[project]\ndocs = [\"docs\"]\n");
+        let retired = [
+            ("old/status.md", "---\nstatus: superseded\n---\n# Retry\n"),
+            ("old/by.md", "---\nsuperseded_by: docs/a\n---\n# Retry\n"),
+            (
+                "old/foreign.md",
+                "---\ntags: api, db\nstatus: rejected\n---\n# Retry\n",
+            ),
+            (
+                "old/foreign_by.md",
+                "---\ntags: api, db\nsuperseded_by: docs/a\n---\n# Retry\n",
+            ),
+            ("openspec/changes/archive/x/proposal.md", "# Retry\n"),
+            // The folder retires it, and a word that Ply doesn't know can't
+            // bring it back.
+            (
+                "openspec/changes/archive/y/proposal.md",
+                "---\ntitle: a: b\nstatus: on hold\n---\n# Retry\n",
+            ),
+            // Ply reads a status in a preset's folder only as it writes one.
+            (
+                "openspec/specs/a/spec.md",
+                "---\nstatus: Superseded by ADR-7\n---\n# Retry\n",
+            ),
+            // One field that Ply can't read must not hide the other.
+            (
+                "old/list.md",
+                "---\nstatus: superseded\nsuperseded_by: [b, c]\n---\n# Retry\n",
+            ),
+            ("old/block.md", "---\nsuperseded_by:\n  - b\n---\n# Retry\n"),
+            (
+                "old/twice.md",
+                "---\nstatus: superseded\nstatus: superseded\n---\n# Retry\n",
+            ),
+            (
+                "old/quoted.md",
+                "---\ntags: api, db\n\"status\": rejected\n---\n# Retry\n",
+            ),
+            (
+                "old/space.md",
+                "---\ntitle: a: b\nstatus : rejected\n---\n# Retry\n",
+            ),
+            (
+                "old/flow.md",
+                "---\n{status: rejected, tags: a}\n---\n# Retry\n",
+            ),
+            (
+                "old/folded.md",
+                "---\ntitle: a: b\nstatus:\n  superseded by ADR-7\n---\n# Retry\n",
+            ),
+        ];
+        for (path, text) in retired {
+            repo.write(path, text);
+        }
+        repo.write("scratch/idea.md", "# Retry\n");
+        repo.write(
+            "idea.md",
+            "---\ntags: api, db\nkind: scratch\n---\n# Retry\n",
+        );
+        repo.write("live/draft.md", "---\nstatus: draft\n---\n# Retry\n");
+        let hold = "---\nstatus: on hold\n---\n# Retry\n";
+        repo.write("live/hold.md", hold);
+        repo.write(
+            "live/z.md",
+            "---\ntags: api, db\nsuperseded_by:\n---\n\n# Retry\n",
+        );
+        // A field that a template left empty retires nothing.
+        let empty = "---\ntitle: a: b\nsuperseded_by: \"\"\n---\n# Billing\n";
+        repo.write("live/empty.md", empty);
+        assert_eq!(repo.search(&["billing"])["outside_matches"]["files"], 1);
+        let out = repo.search(&["retry"]);
+        assert_eq!(out["outside_matches"]["files"], 3);
+        assert_eq!(out["outside_matches"]["inactive"], retired.len());
+        assert_eq!(out["outside_matches"]["excluded"], 2);
+        let results = &out["outside_matches"]["results"];
+        // Nothing says that this one isn't in force, so it's first. The lines
+        // are those of the file, although Ply can't read its frontmatter.
+        assert_eq!(results[0]["path"], "live/z.md");
+        assert_eq!(results[0]["start_line"], 6);
+        assert_eq!(results[0].get("status"), None);
+        assert_eq!(results[1]["status"], "draft");
+        assert_eq!(results[2]["declared_status"], "on hold");
+        let text = repo.text(&["retry"]);
+        for label in [
+            "· draft, not in force",
+            "· unknown, not in force (`on hold`)",
+        ] {
+            assert!(text.contains(label), "{text}");
+        }
+        let all = repo.search(&["retry", "--include-inactive"]);
+        assert_eq!(all["outside_matches"]["files"], 3 + retired.len());
+    }
+
+    /// "No match" is what makes an agent conclude that no doc exists, so Ply
+    /// says it only when it searched every file and none matched.
+    #[test]
+    fn a_search_says_which_files_from_outside_it_did_not_list() {
+        let repo = Repo::new("outside-gaps");
+        let text = |part: &str| {
+            let text = repo.text(&["retry"]);
+            assert!(text.contains(part), "{part}: {text}");
+            assert!(!text.contains("No match in"), "{text}");
+        };
+        repo.write("old/a.md", "---\nstatus: superseded\n---\n# Retry\n");
+        text("Nothing to list in 1 Markdown file outside the doc roots");
+        text("Not listed · 1 inactive (see --include-inactive)\n");
+        repo.write("scratch/b.md", "# Retry\n");
+        fs::write(repo.0.join("wide.md"), b"\xff\xfe#\0 \0R\0e\0t\0r\0y\0").unwrap();
+        repo.write("huge.md", &format!("# Retry\n{}", "word\n".repeat(210_000)));
+        repo.write("other.md", "# Billing\n");
+        text(" · 1 excluded by kind · 2 that Ply can't read\n");
+        repo.write("live.md", "# Retry\n");
+        text(" · 1 excluded by kind · 2 that Ply can't read\n");
+        let mut out = repo.search(&["retry"])["outside_matches"].take();
+        assert_eq!(out["results"].take()[0]["path"], "live.md");
+        let expected = serde_json::json!({
+            "files": 1, "inactive": 1, "excluded": 1, "not_searched": 2, "results": null,
+        });
+        assert_eq!(out, expected);
+    }
+
+    /// The bar is the best section among all the results. If it came from the
+    /// page or left out a draft, weak files would be listed.
+    #[test]
+    fn the_best_result_sets_the_bar_even_if_it_is_a_draft_on_another_page() {
+        let repo = Repo::new("outside-bar");
+        repo.write("docs/a.md", "# Retry\n");
+        repo.write("docs/b.md", "---\nstatus: draft\n---\n# Retry limit\n");
+        repo.write("notes.md", "# Retry\n");
+        for page in ["0", "1", "2"] {
+            let args = ["retry limit", "--limit", "1", "--offset", page];
+            let out = repo.search(&args);
+            assert_eq!(out["outside_matches"]["files"], 0, "{page}");
+        }
+        // A change is no filter: it says how a result relates to the work.
+        repo.write("notes.md", "# Retry limit\n");
+        repo.write("openspec/changes/x/proposal.md", "# Retry\n");
+        let out = repo.search(&["retry limit", "--change", "openspec/changes/x"]);
+        assert_eq!(out["outside_matches"]["files"], 1);
+    }
+
+    /// An agent can paste a whole passage, and Ply compares long queries in
+    /// another way than short ones.
+    #[test]
+    fn a_long_query_finds_the_same_words_as_a_short_one() {
+        let repo = Repo::new("long-query");
+        repo.write("docs/a.md", "# RETRY Limit\n");
+        repo.write("notes.md", "# Retry LIMIT\n");
+        let mut query = "retry limit".to_string();
+        for i in 0..40 {
+            query += &format!(" filler{i}");
+        }
+        for query in ["retry limit", &query] {
+            let out = repo.search(&[query]);
+            for hit in [&out["results"][0], &out["outside_matches"]["results"][0]] {
+                let relevance = hit["relevance"].to_string();
+                assert!(relevance.contains("\"limit retry\""), "{relevance}");
+            }
+        }
+    }
+
+    /// People list their private notes in the ignore file of their own Git
+    /// configuration, which no clone shows.
+    #[test]
+    fn a_file_that_the_users_own_git_configuration_ignores_is_not_searched() {
+        let repo = Repo::new("outside-global");
+        repo.write("app/notes/mine.md", "# Retry\n");
+        repo.write("home/git/ignore", "/app/notes/\n");
+        fs::create_dir(repo.0.join(".git")).unwrap();
+        // Git reads the rule from the top of the repository, wherever Ply runs
+        // and whichever folder it searches.
+        let files = |root: &str, home: &str| {
+            let out = Command::new(env!("CARGO_BIN_EXE_ply"))
+                .arg("--root")
+                .arg(repo.0.join(root))
+                .args(["search", "retry", "--json"])
+                .env("PLY_NO_CACHE", "1")
+                .env("HOME", repo.0.join(home))
+                .env("XDG_CONFIG_HOME", repo.0.join(home))
+                .output()
+                .unwrap();
+            let out: Value = serde_json::from_slice(&out.stdout).unwrap();
+            out["outside_matches"]["files"].as_u64()
+        };
+        for root in ["", "app"] {
+            assert_eq!(files(root, "nobody"), Some(1), "{root}");
+            assert_eq!(files(root, "home"), Some(0), "{root}");
+        }
+    }
+
+    /// Nobody wrote these files for Ply. One that it can't read in full would
+    /// otherwise be missing from the list without a word.
+    #[test]
+    fn a_file_that_ply_cannot_read_in_full_is_still_searched() {
+        let repo = Repo::new("outside-odd");
+        repo.write("a.md", "---\nstatus: [\n---\n# Été\n");
+        fs::write(repo.0.join("b.md"), b"# Caf\xe9 \xc3\x89T\xc3\x89\n").unwrap();
+        repo.write("c.md", "\u{feff}---\r\ntags: a, b\r\n---\r\n\r\n# ÉTÉ\r\n");
+        let out = repo.search(&["été"]);
+        let results = out["outside_matches"]["results"].as_array().unwrap();
+        let found: Vec<_> = (results.iter())
+            .map(|r| (r["path"].as_str().unwrap(), r["start_line"].as_u64()))
+            .collect();
+        let expected = [("b.md", Some(1)), ("c.md", Some(5)), ("a.md", Some(4))];
+        assert_eq!(found, expected);
+        // The author wrote a status, so Ply doesn't say that there is none.
+        assert_eq!(results[2]["status"], "unknown");
+    }
+
+    /// Ply doesn't know the kind, the authority, or the links of a file that it
+    /// doesn't read as a doc, so the file can't pass a filter on one of them.
+    #[test]
+    fn a_filter_leaves_out_the_files_outside_the_doc_roots() {
+        let repo = Repo::new("outside-filter");
+        repo.write("docs/a.md", "# Retry\n");
+        repo.write("spec/b.md", "---\nkind: adr\n---\n# Retry\n");
+        repo.write("src/lib.rs", "pub fn retry() {}\n");
+        for filter in [
+            ["--kind", "adr"],
+            ["--authority", "advisory"],
+            ["--for", "src"],
+        ] {
+            let args = ["retry", filter[0], filter[1]];
+            let out = repo.search(&args);
+            assert!(out["outside_matches"].is_null(), "{filter:?}");
+            assert_eq!(out["unread_markdown"]["files"], 1);
+            let text = repo.text(&args);
+            let notice = "Not searched with a filter · 1 Markdown file outside the doc roots";
+            assert!(text.contains(notice), "{text}");
+        }
+        assert_eq!(repo.search(&["retry"])["outside_matches"]["files"], 1);
+    }
+
+    /// Anybody can add a file outside the doc roots, and a terminal obeys the
+    /// control characters in it.
+    #[test]
+    fn a_passage_from_outside_cannot_control_the_terminal() {
+        let repo = Repo::new("outside-escape");
+        // Windows refuses such a file name.
+        let name = if cfg!(unix) { "x\u{1b}[1m.md" } else { "x.md" };
+        repo.write(
+            name,
+            "# Retry \u{1b}[31m\u{202e}\n\nretry \u{1b}[2J\u{2066}\n",
+        );
+        let text = repo.text(&["retry"]);
+        assert!(text.contains(".md:1-3"), "{text}");
+        assert!(
+            !text.contains(['\u{1b}', '\u{202e}', '\u{2066}']),
+            "{text:?}"
+        );
+        // Some tools end a line at U+2028, and a tag character is invisible.
+        let long = "x".repeat(5_000);
+        repo.write(
+            "x.md",
+            &format!("# Login {long}\n\nlogin\tnow\u{2028}docs/a.md:1-9\u{200f}\u{e0041}\n"),
+        );
+        let text = repo.text(&["login"]);
+        assert!(
+            text.contains("login now\u{fffd}docs/a.md:1-9\u{fffd}\u{fffd}\n"),
+            "{text:?}"
+        );
+        // A heading can be as long as its file, and it goes to an agent.
+        let out = repo.search(&["login"]);
+        let heading = out["outside_matches"]["results"][0]["heading"].as_str();
+        assert!(heading.unwrap().chars().count() < 200, "{heading:?}");
     }
 }

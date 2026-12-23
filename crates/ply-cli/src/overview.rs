@@ -20,13 +20,25 @@ fn count(n: usize) -> String {
     format!("{n} doc{}", if n == 1 { "" } else { "s" })
 }
 
-// Paths and anchor targets come from the repository. Keep examples on one
-// terminal line even when a filename contains a control character.
-fn display(text: &str) -> String {
-    text.replace(char::is_control, "�")
+// Paths and passages come from the repository. Keep each on one terminal line,
+// and replace the characters that end a line, reorder the text around them, or
+// hide text as invisible tags.
+pub(super) fn display(text: &str) -> String {
+    (text.chars())
+        .map(|c| match c {
+            '\t' => ' ',
+            '\u{61C}'
+            | '\u{200E}'..='\u{200F}'
+            | '\u{2028}'..='\u{202E}'
+            | '\u{2066}'..='\u{2069}'
+            | '\u{E0000}'..='\u{E007F}' => '\u{FFFD}',
+            c if c.is_control() => '\u{FFFD}',
+            c => c,
+        })
+        .collect()
 }
 
-/// How many Markdown files Ply doesn't read, and where they are.
+/// How many Markdown files Ply doesn't read as docs, and where they are.
 pub(super) fn unread(markdown: &UnreadMarkdown) -> Option<String> {
     if markdown.files == 0 {
         return None;

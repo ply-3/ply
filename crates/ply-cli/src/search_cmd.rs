@@ -8,6 +8,8 @@ use ply_core::report::md_code;
 use ply_core::search::{Search, SearchOutput, DEFAULT_LIMIT};
 use ply_core::{Authority, DocKind, PlyConfig};
 
+use super::overview::{display, unread};
+
 #[derive(Args)]
 pub(super) struct SearchCommand {
     /// Words to find, such as "session token".
@@ -63,6 +65,64 @@ pub(super) fn search(
     query.run(root, &cfg, &paths, change.as_deref())
 }
 
+/// What the Markdown outside the doc roots holds. It comes before the docs,
+/// where a reader who takes only the first lines still sees it.
+fn show_outside(output: &SearchOutput) {
+    let Some(unread) = unread(&output.unread_markdown) else {
+        return;
+    };
+    let Some(outside) = &output.outside_matches else {
+        println!("Not searched with a filter · {unread}");
+        return;
+    };
+    let more = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
+    let not_listed: Vec<String> = [
+        more(outside.inactive, "inactive (see --include-inactive)"),
+        more(outside.excluded, "excluded by kind"),
+        more(outside.not_searched, "that Ply can't read"),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if outside.results.is_empty() {
+        let result = match output.view.matched {
+            _ if !not_listed.is_empty() => "Nothing to list",
+            0 => "No match",
+            _ => "No match as close as the best section of a doc",
+        };
+        println!("{result} in {unread}");
+    } else {
+        println!(
+            "Outside the doc roots · {} of {} Markdown files match{}{}. Ply can't say whether a file there is current.",
+            outside.files,
+            output.unread_markdown.files,
+            if outside.files == 1 { "es" } else { "" },
+            if output.view.matched == 0 { "" } else { " as many words as the best section of a doc" },
+        );
+    }
+    if !not_listed.is_empty() {
+        println!("Not listed · {}", not_listed.join(" · "));
+    }
+    if outside.results.is_empty() {
+        return;
+    }
+    println!("To search a file there as a doc, add it to docs in ply.toml.");
+    for hit in &outside.results {
+        println!(
+            "\n{}:{}-{}  {}",
+            display(&hit.path),
+            hit.start_line,
+            hit.end_line,
+            display(hit.heading.as_deref().unwrap_or("(lead)"))
+        );
+        let status = (hit.status)
+            .map(|status| format!(" · {}", status.label_with(hit.declared_status.as_deref())));
+        println!("  outside the doc roots{}", status.unwrap_or_default());
+        println!("  {}", ply_core::format_relevance(&hit.relevance));
+        println!("  {}", display(&hit.excerpt));
+    }
+}
+
 pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
     let query = Search {
         query: args.query,
@@ -90,10 +150,7 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
             "Search {:?} · {} of {} matching {sections} shown · {} {docs} searched, {} unlinked to code",
             output.query, output.view.returned, output.view.matched, output.searched_docs, output.unlinked_docs
         );
-        if let Some(unread) = super::overview::unread(&output.unread_markdown) {
-            println!("Not searched · {unread}");
-            println!("Look there before you conclude that no doc exists. To search one, add it to docs in ply.toml.");
-        }
+        show_outside(&output);
         for hit in &output.results {
             let declared = hit.declared_status.as_deref();
             let status = if hit.inactive {
