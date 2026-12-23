@@ -1876,6 +1876,85 @@ mod tests {
         assert_eq!(idx.resolve_test("tests::helper"), Resolution::Missing);
     }
 
+    /// Test crates such as rstest have an attribute that takes the place of
+    /// `#[test]`. If the index missed one, a doc couldn't cite a test that
+    /// `cargo test` runs, and its evidence would look weaker than it is.
+    #[test]
+    fn attributes_that_replace_the_test_attribute_mark_tests() {
+        for attributes in [
+            "#[rstest]",
+            "#[rstest::rstest]",
+            "#[rstest]\n#[case(1)]\n#[case::two(2)]",
+            "#[test_case(1)]\n#[test_case(2 => ignore)]",
+            "#[test_case::test_case(1; \"one\")]",
+            "#[test_matrix([1, 2])]",
+            "#[quickcheck]",
+            "#[quickcheck_macros::quickcheck]",
+            "#[proptest]",
+            "#[property_test]",
+            "#[gtest]",
+        ] {
+            let idx = index(&format!("{attributes}\nfn charges_once(a: u8) {{}}\n"));
+            assert!(
+                matches!(idx.resolve_test("charges_once"), Resolution::Unique(_)),
+                "{attributes}"
+            );
+        }
+    }
+
+    /// These sit beside tests and never run as one, so citing them as a test
+    /// would claim evidence that doesn't exist. `#[template]` is the hard
+    /// case: rstest_reuse writes it above `#[rstest]`, and the function only
+    /// holds cases for other tests.
+    #[test]
+    fn fixtures_and_case_templates_are_not_tests() {
+        for attributes in [
+            "#[fixture]",
+            "#[rstest::fixture]",
+            "#[template]\n#[rstest]\n#[case(1)]",
+            "#[rstest_reuse::template]\n#[rstest]\n#[case(1)]",
+            "#[case(1)]",
+            "#[cfg(test)]",
+            "#[doc = \"rstest\"]",
+        ] {
+            let idx = index(&format!("{attributes}\nfn ledger(a: u8) {{}}\n"));
+            assert_eq!(
+                idx.resolve_test("ledger"),
+                Resolution::Missing,
+                "{attributes}"
+            );
+            assert!(
+                matches!(idx.resolve("ledger"), Resolution::Unique(_)),
+                "{attributes}"
+            );
+        }
+    }
+
+    /// Ignoring a test switches off the evidence it gives, so it must be
+    /// drift on the test, as it is for `#[test]`.
+    #[test]
+    fn ignoring_a_macro_test_is_a_signature_change() {
+        for (runs, ignored) in [
+            ("#[rstest]", "#[rstest]\n#[ignore]"),
+            (
+                "#[rstest]\n#[case(1)]\n#[case(2)]",
+                "#[rstest]\n#[case(1)]\n#[ignore]\n#[case(2)]",
+            ),
+            ("#[test_case(1)]", "#[test_case(1 => ignore)]"),
+            ("#[quickcheck]", "#[quickcheck]\n#[ignore]"),
+        ] {
+            let of = |attributes: &str| {
+                let idx = index(&format!("{attributes}\nfn charges_once(a: u8) {{}}\n"));
+                let symbol = unique(&idx, "charges_once");
+                assert!(symbol.is_test, "{attributes}");
+                (symbol.sig_hash.clone(), symbol.body_hash.clone())
+            };
+            let (a, b) = (of(runs), of(ignored));
+            assert_ne!(a.0, b.0, "{ignored}");
+            assert_eq!(a.1, b.1, "{ignored}");
+        }
+    }
+
     #[test]
     fn rename_hint_requires_a_unique_body() {
         let idx = index("pub fn a() { 1 + 2; }\npub fn b() {}\npub fn c() {}\n");
