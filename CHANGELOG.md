@@ -8,7 +8,7 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 
 ## 0.3.0 (2026-12-23)
 
-- Try Ply with `npx ply3`, or use `npm install -g ply3` to install the `ply` command. The npm package includes the native binaries and runs without install scripts.
+- Try Ply with `npx ply3-cli`, or use `npm install -g ply3-cli` to install the `ply` command. The npm package includes the native binaries and runs without install scripts.
 - Windows x64 users can also download `ply.exe` in a ZIP. Repository paths use forward slashes in search, links, reports and the symbol cache across platforms.
 
 - **Decision records in your team's own words**: a doc with a `status` that Ply doesn't list no longer stops every command. Ply reads `Accepted` as accepted and MADR's `superseded by ADR-0123` as superseded. `rejected` is a status, and it's inactive. If the text leaves a doubt, such as `on hold` or `accepted in part`, the doc stays in `ply search` and `ply context`, isn't treated as in force, and shows your words. In the folders of OpenSpec, Spec Kit, and Kiro, a status still counts only as Ply writes it. `ply check` prints the note `N_STATUS_NOT_LISTED`, which doesn't fail `--strict`. In a binding doc, a status that isn't the name of one is still an error.

@@ -12,7 +12,7 @@ cd "$work"
 chmod 755 ply.cjs
 cat > package.json <<JSON
 {
-  "name": "ply3",
+  "name": "ply3-cli",
   "version": "$version",
   "description": "Find Markdown linked to code and check for drift in a Git repository.",
   "license": "Apache-2.0",
@@ -46,5 +46,5 @@ unpack win32-x64 x86_64-pc-windows-msvc.zip
 
 npm pack --ignore-scripts --pack-destination "$dist"
 cd "$dist"
-archive="ply3-$version.tgz"
+archive="ply3-cli-$version.tgz"
 shasum -a 256 "$archive" > "$archive.sha256"
