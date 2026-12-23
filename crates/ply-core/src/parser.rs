@@ -129,8 +129,16 @@ fn value_from_lines(yaml: &str, key: &str) -> Option<Value> {
     let (_, first) = lines.next()?.split_once(':')?;
     let text = lines
         .take_while(|line| line.starts_with([' ', '\t', '-']))
-        .fold(first.to_string(), |text, line| text + " " + line.trim());
-    Some(Value::String(text.trim().trim_matches(QUOTES).to_string()))
+        .fold(first.to_string(), |text, line| text + "\n" + line.trim());
+    // The value can be YAML although the block isn't, and then YAML says where
+    // a comment starts and whether the field is empty.
+    let parsed = (flow_openers(&text) <= MAX_FLOW_OPENERS)
+        .then(|| serde_yaml::from_str::<Value>(&text).ok())
+        .flatten();
+    match parsed {
+        Some(value) if value.is_string() || !says_something(&value) => Some(value),
+        _ => Some(Value::String(text.trim().trim_matches(QUOTES).to_string())),
+    }
 }
 
 fn parse_text(
