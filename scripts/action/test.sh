@@ -186,12 +186,19 @@ if [ $rc -ne 0 ] && echo "$out" | grep -q "no prebuilt binary for FreeBSD" && [ 
 job_targets() { awk -v job="  $1:" '/^  [a-z-]+:$/ { in_job = ($0 == job) } in_job && /^ *- target: / { print $3 }' "$REPO/.github/workflows/release.yml" | sort; }
 build_targets=$(job_targets build)
 [ -n "$build_targets" ] || bad "no targets in the build job of release.yml"
-for t in $build_targets; do
+# Both shell installers cover the Action matrix. The standalone Windows ZIP
+# has a separate native verification job and no dependency on a POSIX shell.
+for t in $(job_targets verify-release); do
   if grep -q "echo $t ;;" "$REPO/scripts/install.sh" && grep -q "echo $t ;;" "$INSTALL"; then ok "both installers know $t"; else bad "an installer doesn't know the release target $t"; fi
 done
-# Every archive that build publishes is installed and run by verify-release.
-verify_targets=$(job_targets verify-release)
-if [ "$verify_targets" = "$build_targets" ]; then ok "verify-release installs every target that build publishes"; else bad "verify-release targets ($(echo $verify_targets)) differ from build targets ($(echo $build_targets))"; fi
+windows_target=$(awk '/^  [a-z-]+:$/ { win = ($0 == "  verify-windows:") }
+  win && /\$asset = "ply-.*\.zip"/ { sub(/^.*"ply-/, ""); sub(/\.zip".*/, ""); print }
+' "$REPO/.github/workflows/release.yml")
+[ "$windows_target" = x86_64-pc-windows-msvc ] && ok "a Windows runner checks the published ZIP" || bad "missing Windows release check"
+verify_targets=$({ job_targets verify-release; echo "$windows_target"; } | sort)
+if [ "$verify_targets" = "$build_targets" ]; then ok "the release checks cover every target that build publishes"; else bad "verified targets ($verify_targets) differ from build targets ($build_targets)"; fi
+npm_targets=$(awk '/^unpack / { sub(/\.(tar\.gz|zip)$/, "", $3); print $3 }' "$REPO/scripts/npm/pack.sh" | sort)
+if [ "$npm_targets" = "$build_targets" ]; then ok "npm packages every release target"; else bad "npm targets ($npm_targets) differ from build targets ($build_targets)"; fi
 
 echo "== source-key.sh"
 KEYSRC="$S/keysrc"; mkdir -p "$KEYSRC"; cp "$REPO/Cargo.lock" "$REPO/Cargo.toml" "$REPO/rust-toolchain.toml" "$KEYSRC/"; cp -R "$REPO/crates" "$KEYSRC/"

@@ -38,7 +38,28 @@ Ply doesn't judge whether a doc is still true. It reports that the code a doc ci
 
 ## Install
 
-On Linux or macOS, install the latest [release](https://github.com/ply-3/ply/releases). You don't need Rust:
+With Node.js 18 or later and npm, try Ply from the root of one repository. It reads your checkout without changing it. You don't need a Ply account, Rust or a configuration file.
+
+```sh
+npx ply3
+```
+
+Run `npx ply3 graph` for a terminal summary or `npx ply3 ui` for an interactive graph at the local address it prints. If you keep several repositories in a parent folder, run the command inside one of them or pass `--root path/to/repo`.
+
+The [npm package](https://www.npmjs.com/package/ply3) is `ply3`. It includes the native CLI for macOS and Linux on ARM64 and x64, and Windows on x64. To use the `ply` command in the examples below, install it once.
+
+```sh
+npm install -g ply3
+ply graph
+```
+
+Use `npm uninstall -g ply3` to remove it. If you already installed a standalone copy, keep one installation on your PATH.
+
+### Standalone binaries
+
+**Windows x64** — Download [the Windows ZIP](https://github.com/ply-3/ply/releases/latest/download/ply-x86_64-pc-windows-msvc.zip) from the [latest release](https://github.com/ply-3/ply/releases/latest). Extract `ply.exe` into a folder on your PATH. Open a new terminal in your repository and run `ply graph`. You can also run `ply.exe` directly from PowerShell with its full path.
+
+**macOS and Linux** — Run the installer without Node.js or Rust.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/ply-3/ply/main/scripts/install.sh | sh
@@ -397,7 +418,7 @@ The action gets `ply` in one of two ways:
 
 GitHub scopes a cache to the branch that saved it, and a pull request can also restore caches from its base branch. A run on a pull request alone never fills the cache for the next pull request. To share it, also run the workflow on pushes to the default branch, with `base: ${{ github.event.before }}` and `comment: false` for that event. This repository's [`ply-report.yml`](.github/workflows/ply-report.yml) does that.
 
-Windows runners aren't supported.
+The PR report Action requires a Linux or macOS runner. The standalone CLI and npm package also run on Windows x64.
 
 The action accepts the following inputs:
 
