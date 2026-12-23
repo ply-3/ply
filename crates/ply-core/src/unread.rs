@@ -62,10 +62,12 @@ pub(crate) fn unread_files(repo_root: &Path, graph: &KnowledgeGraph) -> Vec<Path
         // Git does the same where the file system usually ignores case.
         .ignore_case_insensitive(cfg!(any(target_os = "macos", windows)))
         .filter_entry(move |entry| {
+            let name = entry.file_name().to_string_lossy();
+            // A `!` rule turns off the walker's own check for hidden files.
             entry.depth() == 0
-                || !is_dir(entry)
-                || !(is_skipped_dir_name(&entry.file_name().to_string_lossy())
-                    || entry.path().join(".git").exists())
+                || !(name.starts_with('.')
+                    || is_dir(entry)
+                        && (is_skipped_dir_name(&name) || entry.path().join(".git").exists()))
         })
         .build();
     let mut files: Vec<PathBuf> = (entries.flatten())
@@ -234,6 +236,24 @@ mod tests {
         fs::create_dir(repo.0.join(".git/info")).unwrap();
         fs::write(repo.0.join(".git/info/exclude"), "/spec/\n").unwrap();
         assert_eq!(repo.unread("").files, 0);
+    }
+
+    /// Tools keep their own files in hidden folders. An ignore file that lists
+    /// what to keep says nothing about them.
+    #[test]
+    fn an_ignore_rule_does_not_bring_back_a_hidden_file() {
+        let files = [
+            ".github/a.md",
+            ".tool/copies/b.md",
+            "notes/.c.md",
+            "notes/d.md",
+        ];
+        let repo = Repo::new("ignored-hidden", &files);
+        fs::create_dir(repo.0.join(".git")).unwrap();
+        for rules in ["", "*\n!*/\n!*.md\n", ".*\n!.github/\n!.c.md\n"] {
+            fs::write(repo.0.join(".gitignore"), rules).unwrap();
+            assert_eq!(places(&repo.unread("")), [("notes/d.md", 1)], "{rules}");
+        }
     }
 
     #[test]
