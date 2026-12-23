@@ -884,12 +884,17 @@ fn graph_view(
     }
 }
 
+/// The column for docs whose status Ply doesn't list. The board has it only
+/// when it holds a doc.
+const UNKNOWN_COLUMN: &str = "unknown";
+
 /// The board's columns, in lifecycle order. The "closed" column holds every
 /// doc that is out of use, and the last column holds docs that shipped and
 /// are kept for history.
 const COLUMNS: &[(&str, &str, &[DocStatus])] = &[
     ("draft", "Draft", &[DocStatus::Draft]),
     ("proposed", "Proposed", &[DocStatus::Proposed]),
+    (UNKNOWN_COLUMN, "Status not listed", &[DocStatus::Unknown]),
     ("accepted", "Accepted", &[DocStatus::Accepted]),
     ("approved", "Approved", &[DocStatus::Approved]),
     ("active", "Active", &[DocStatus::Active]),
@@ -897,10 +902,11 @@ const COLUMNS: &[(&str, &str, &[DocStatus])] = &[
     ("verified", "Verified", &[DocStatus::Verified]),
     (
         "closed",
-        "Stale, deprecated, or superseded",
+        "Stale, deprecated, rejected, or superseded",
         &[
             DocStatus::Stale,
             DocStatus::Deprecated,
+            DocStatus::Rejected,
             DocStatus::Superseded,
         ],
     ),
@@ -955,6 +961,7 @@ fn board_view(docs: &[DocView]) -> BoardView {
         };
         columns[column_of(doc)].cards.push(card);
     }
+    columns.retain(|c| c.key != UNKNOWN_COLUMN || !c.cards.is_empty());
     BoardView { columns }
 }
 

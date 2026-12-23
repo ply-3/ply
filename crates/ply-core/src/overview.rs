@@ -13,6 +13,7 @@ use crate::lock::{anchor_evidence, anchor_key};
 use crate::parser::DocOutline;
 use crate::query::SCHEMA_VERSION;
 use crate::search::symbols_for_anchors;
+use crate::unread::{unread_markdown, UnreadMarkdown};
 use crate::{Authority, DocKind, DocStatus, Document, Evidence, KnowledgeGraph, PlyConfig};
 
 #[derive(Debug, Serialize)]
@@ -20,6 +21,7 @@ pub struct Overview {
     pub schema_version: u32,
     pub doc_roots: Vec<String>,
     pub unlisted_preset_roots: Vec<String>,
+    pub unread_markdown: UnreadMarkdown,
     pub discovered_docs: usize,
     pub inactive_docs: usize,
     pub excluded_docs: usize,
@@ -156,6 +158,7 @@ pub fn overview(root: &Path) -> Result<Overview> {
         } else {
             Vec::new()
         },
+        unread_markdown: unread_markdown(root, &graph),
         discovered_docs: graph.docs.len(),
         inactive_docs: inactive.len(),
         excluded_docs: graph.docs.len() - inactive.len() - docs.len(),

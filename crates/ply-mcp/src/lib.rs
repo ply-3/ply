@@ -147,7 +147,7 @@ pub fn advertised_tools() -> Vec<McpToolSpec> {
         },
         McpToolSpec {
             name: "ply_search",
-            description: "Find Markdown sections by text, including requirements with no link to code. Current docs rank before proposals unless you select a change. Returns the JSON of `ply search --json`, with line ranges, excerpts, authority, evidence and match counts.",
+            description: "Find Markdown sections by text, including requirements with no link to code. Current docs rank before proposals unless you select a change. Returns the JSON of `ply search --json`, with line ranges, excerpts, authority, evidence and match counts. `unread_markdown` names the Markdown files that Ply didn't search: look there before you say that no doc exists.",
             input_schema: json!({
                 "type": "object",
                 "properties": {
@@ -156,7 +156,7 @@ pub fn advertised_tools() -> Vec<McpToolSpec> {
                     "authorities": {"type": "array", "items": {"type": "string", "enum": ["binding", "advisory", "historical", "ephemeral"]}},
                     "path": {"type": "string", "description": "Like --for, keep only docs linked to this file or folder."},
                     "change": {"type": "string", "description": "Rank drafts and proposals from this folder or doc first."},
-                    "include_inactive": {"type": "boolean", "default": false, "description": "Also search archived, deprecated and superseded docs."},
+                    "include_inactive": {"type": "boolean", "default": false, "description": "Also search archived, deprecated, rejected and superseded docs."},
                     "limit": {"type": "integer", "minimum": 1, "maximum": ply_core::search::MAX_LIMIT, "default": ply_core::search::DEFAULT_LIMIT},
                     "offset": offset,
                     "root": root

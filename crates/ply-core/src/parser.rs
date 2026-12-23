@@ -58,6 +58,10 @@ pub fn parse_document_str(rel_path: &Path, raw: &str) -> Result<Document> {
 /// the file as if it had no frontmatter, and `ply check` says so in a note. If
 /// the frontmatter declares a binding doc, it's an error there too, because a
 /// misspelled field must not make the doc advisory.
+///
+/// A `status` that Ply doesn't list doesn't stop it, because teams have their
+/// own words for it: see [`DocStatus::read`]. A binding doc still needs a
+/// status that Ply lists, because any other reading could retire the rule.
 pub fn parse_document_str_with(rel_path: &Path, raw: &str, rules: &DocRules) -> Result<Document> {
     parse_text(rel_path, raw, rules, false).map(|(doc, _)| doc)
 }
@@ -70,20 +74,21 @@ fn parse_text(
 ) -> Result<(Document, Option<String>)> {
     let preset = rules.preset_of(rel_path);
     let mut unread_frontmatter = None;
-    let (frontmatter, body, body_line_offset, note) = match split_frontmatter(raw, import_notes) {
-        Ok(parts) => parts,
-        Err(err) => {
-            let (yaml, body, offset) = frontmatter_block(raw);
-            if preset.is_none() || declares_binding(yaml.unwrap_or_default()) {
-                return Err(err.context(format!(
-                    "could not read the frontmatter of {}",
-                    rel_path.display()
-                )));
+    let (frontmatter, body, body_line_offset, note) =
+        match split_frontmatter(raw, preset, import_notes) {
+            Ok(parts) => parts,
+            Err(err) => {
+                let (yaml, body, offset) = frontmatter_block(raw);
+                if preset.is_none() || declares_binding(yaml.unwrap_or_default()) {
+                    return Err(err.context(format!(
+                        "could not read the frontmatter of {}",
+                        rel_path.display()
+                    )));
+                }
+                unread_frontmatter = Some(format!("{err:#}"));
+                (DocFrontmatter::default(), body, offset, None)
             }
-            unread_frontmatter = Some(format!("{err:#}"));
-            (DocFrontmatter::default(), body, offset, None)
-        }
-    };
+        };
     let rule = rules.matching(rel_path);
 
     let fallback_id = rel_path
@@ -116,13 +121,22 @@ fn parse_text(
     let refused_status = rule_status.filter(|s| {
         authority == Authority::Binding && s.is_inactive() && frontmatter.status.is_none()
     });
-    let status = match refused_status {
-        Some(_) => DocStatus::Active,
-        None => frontmatter
-            .status
-            .or(rule_status)
-            .unwrap_or(DocStatus::Active),
+    let (declared, declared_status) = match &frontmatter.status {
+        Some(declared) => (Some(declared.status), declared.words().map(str::to_string)),
+        None => (None, None),
     };
+    // A word that Ply doesn't know can't bring back a doc from a folder that a
+    // rule retires.
+    let status_from_rule = refused_status.is_none()
+        && rule_status.is_some_and(|s| {
+            declared.is_none() || (declared == Some(DocStatus::Unknown) && s.is_inactive())
+        });
+    let status = if status_from_rule {
+        rule_status
+    } else {
+        declared
+    }
+    .unwrap_or(DocStatus::Active);
 
     let mut anchors = Vec::new();
     for a in &frontmatter.anchors {
@@ -163,12 +177,11 @@ fn parse_text(
         approx_tokens,
         locked,
         rule: rule.map(|r| r.path.clone()),
-        status_from_rule: frontmatter.status.is_none()
-            && refused_status.is_none()
-            && rule_status.is_some(),
+        status_from_rule,
         refused_status,
         preset,
         unread_frontmatter,
+        declared_status,
     };
     Ok((document, note))
 }
@@ -182,6 +195,7 @@ const MAX_FLOW_OPENERS: usize = 1024;
 
 fn split_frontmatter(
     raw: &str,
+    preset: Option<Preset>,
     import_notes: bool,
 ) -> Result<(DocFrontmatter, &str, usize, Option<String>)> {
     let (yaml, body, offset) = frontmatter_block(raw);
@@ -201,25 +215,55 @@ fn split_frontmatter(
     }
     // The opening delimiter occupies the first line of the file.
     let text = format!("\n{yaml_str}");
-    match serde_yaml::from_str(&text) {
-        Ok(fields) => Ok((fields, body, offset, None)),
-        Err(error) => {
-            if import_notes {
-                if let Some((fields, note)) =
-                    with_supersedes_note(&text).or_else(|| foreign_header(&text))
-                {
-                    return Ok((fields, body, offset, Some(note)));
-                }
-            }
-            Err(error).context("invalid YAML frontmatter")
+    let parsed = serde_yaml::from_str(&text)
+        .context("invalid YAML frontmatter")
+        .and_then(|fields| with_usable_status(fields, preset));
+    let foreign = match &parsed {
+        Ok(fields) => has_unknown_status(fields),
+        Err(_) => true,
+    };
+    if import_notes && foreign {
+        if let Some((fields, note)) =
+            with_supersedes_note(&text, preset).or_else(|| foreign_header(&text))
+        {
+            return Ok((fields, body, offset, Some(note)));
         }
     }
+    Ok((parsed?, body, offset, None))
+}
+
+fn has_unknown_status(fields: &DocFrontmatter) -> bool {
+    (fields.status.as_ref()).is_some_and(|s| s.status == DocStatus::Unknown)
+}
+
+fn declares_binding_field(fields: &DocFrontmatter) -> bool {
+    fields.authority == Some(Authority::Binding)
+        || matches!(fields.kind, Some(DocKind::Invariant | DocKind::Contract))
+}
+
+/// Refuses a status that Ply can only guess at where a guess does harm. In a
+/// binding doc, it could retire a rule. In a preset's folder, the word is the
+/// other tool's, and the path already says whether the doc is in force.
+fn with_usable_status(fields: DocFrontmatter, preset: Option<Preset>) -> Result<DocFrontmatter> {
+    if let Some(declared) = &fields.status {
+        let text = declared.text();
+        if declares_binding_field(&fields) && declared.words().is_some() {
+            bail!(
+                "`status: {text}` isn't the name of a status, and a binding doc needs one, such \
+                 as `active` or `superseded`"
+            );
+        }
+        if preset.is_some() && !declared.is_exact() {
+            bail!("Ply doesn't list the status `{text}`");
+        }
+    }
+    Ok(fields)
 }
 
 // A snapshot of an unconfigured repository may encounter a human explanation
 // in this field. Check every other field and keep the note outside the body,
 // so its text cannot create anchors, change hashes or retire a doc.
-fn with_supersedes_note(text: &str) -> Option<(DocFrontmatter, String)> {
+fn with_supersedes_note(text: &str, preset: Option<Preset>) -> Option<(DocFrontmatter, String)> {
     #[derive(serde::Deserialize)]
     struct Annotated {
         supersedes: serde_yaml::Value,
@@ -231,11 +275,10 @@ fn with_supersedes_note(text: &str) -> Option<(DocFrontmatter, String)> {
     let serde_yaml::Value::String(note) = supersedes else {
         return None;
     };
-    if fields.authority == Some(Authority::Binding)
-        || matches!(fields.kind, Some(DocKind::Invariant | DocKind::Contract))
-    {
+    if declares_binding_field(&fields) {
         return None;
     }
+    let fields = with_usable_status(fields, preset).ok()?;
     Some((fields, format!("Supersedes: {note}")))
 }
 
@@ -268,7 +311,7 @@ fn foreign_header(text: &str) -> Option<(DocFrontmatter, String)> {
         return None;
     }
     let fields = DocFrontmatter {
-        status: Some(DocStatus::Archived),
+        status: Some(DocStatus::Archived.into()),
         ..DocFrontmatter::default()
     };
     Some((
@@ -1136,5 +1179,138 @@ callers(sym:BillingService::charge, depth=2)
         assert_eq!(doc.anchors.len(), 1);
         assert_eq!(doc.anchors[0].target, "real_in_h6");
         assert_eq!(doc.anchors[0].section.as_deref(), Some("###### Level Six"));
+    }
+
+    fn doc_with_status(yaml: &str) -> Document {
+        // A scalar that isn't a string must not hide the status.
+        let raw = format!("---\nversion: 1.0\nstatus: {yaml}\ndate: 2026-01-02\n---\n# T\n");
+        let doc = parse_document_str(Path::new("docs/decisions/1.md"), &raw).unwrap();
+        assert_eq!(doc.version.as_deref(), Some("1.0"));
+        doc
+    }
+
+    /// The name of a status is one in any case. MADR's template and the texts
+    /// that teams add to it say which status they mean.
+    #[test]
+    fn a_status_from_another_convention_is_read_when_its_meaning_is_clear() {
+        use DocStatus::{Accepted, Active, Deprecated, Proposed, Rejected, Superseded};
+        for (yaml, status) in [
+            ("accepted", Accepted),
+            ("Accepted", Accepted),
+            ("\" PROPOSED \"", Proposed),
+            ("rejected", Rejected),
+        ] {
+            let doc = doc_with_status(yaml);
+            assert_eq!((doc.status, doc.declared_status), (status, None), "{yaml}");
+        }
+        for (words, status) in [
+            ("superseded by ADR-0123", Superseded),
+            (
+                "superseded by [ADR-0005](0005-use-active-record.md)",
+                Superseded,
+            ),
+            ("superseded by 0005-use-postgres.md", Superseded),
+            ("superseded by ADR-1 and RFC-2 on 2026-01-02", Superseded),
+            ("Deprecated, superseded by ADR-9", Deprecated),
+            ("deprecated since 2026-01-02", Deprecated),
+            ("accepted; supersedes ADR-0045", Accepted),
+            (
+                "accepted, replaces [ADR-4](0004-partial-reads.md)",
+                Accepted,
+            ),
+            ("Accepted (2026-01-02)", Accepted),
+            ("active since 1/2026", Active),
+            ("Proposed by the storage team", Proposed),
+        ] {
+            let doc = doc_with_status(&format!("\"{words}\""));
+            assert_eq!(doc.status, status, "{words}");
+            assert_eq!(doc.declared_status.as_deref(), Some(words));
+        }
+    }
+
+    /// Agents follow a doc that looks in force. When the author's text puts
+    /// that in doubt, Ply must say that it doesn't know. A doc that is retired
+    /// only in part isn't retired, or its live half would leave agent context.
+    #[test]
+    fn a_status_in_doubt_is_never_read_as_in_force_or_as_retired() {
+        for words in [
+            "accepted, then superseded by ADR-7",
+            "accepted, replaced by ADR-7",
+            "accepted, ADR-7 supersedes this",
+            "accepted (withdrawn)",
+            "accepted in part",
+            "accepted?",
+            "~~accepted~~",
+            "approved pending security review",
+            "accepted; supersedes ADR-4, withdrawn",
+            "active until May",
+            "active until 2027",
+            "active 2019-2021",
+            "implemented (3/7)",
+            "implemented 2026-01-02 (3/7)",
+            "verified 999/1024",
+            "superseded 2/3",
+            "not accepted",
+            "partially superseded by ADR-0084",
+            "superseded in part by ADR-0084",
+            "superseded, except for retries",
+            "superseded by ADR-7 for retries only",
+            "deprecated for new services; still applies to billing",
+            "Superseded (not yet)",
+            "deprecated?",
+            "rejected, but later revived",
+            "rejected, accepted",
+            "deprecated, then accepted again",
+            "on hold",
+            // Nobody can claim the value that stands for "Ply can't tell".
+            "unknown",
+            "",
+        ] {
+            let doc = doc_with_status(&format!("\"{words}\""));
+            assert_eq!(doc.status, DocStatus::Unknown, "{words}");
+            assert_eq!(doc.declared_status.as_deref(), Some(words));
+        }
+        // Nor can a value of another type stop every command.
+        for (yaml, words) in [
+            ("true", "true"),
+            ("[accepted]", "- accepted"),
+            ("{is: accepted}", "is: accepted"),
+        ] {
+            let doc = doc_with_status(yaml);
+            assert_eq!(doc.status, DocStatus::Unknown, "{yaml}");
+            assert_eq!(doc.declared_status.as_deref(), Some(words));
+        }
+        assert!(!DocStatus::Unknown.is_current() && !DocStatus::Unknown.is_inactive());
+        assert!(DocStatus::Rejected.is_inactive() && !DocStatus::Rejected.is_current());
+    }
+
+    /// A guess about a binding doc's status could retire the rule, or keep a
+    /// retired one. The name of a status in another case is not a guess.
+    #[test]
+    fn a_binding_doc_needs_the_name_of_a_status() {
+        let parse = |yaml: &str| {
+            parse_document_str(Path::new("docs/r.md"), &format!("---\n{yaml}\n---\n# R\n"))
+        };
+        for binding in ["kind: invariant", "kind: contract", "authority: binding"] {
+            for status in ["superseded by ADR-1", "on hold", "active until May"] {
+                let err = parse(&format!("{binding}\nstatus: {status}")).unwrap_err();
+                let err = format!("{err:#}");
+                assert!(err.contains("docs/r.md") && err.contains(status), "{err}");
+            }
+            let doc = parse(&format!("{binding}\nstatus: Active")).unwrap();
+            assert!(doc.is_binding() && doc.status == DocStatus::Active);
+        }
+    }
+
+    /// The words go to a terminal and into agent context, so they stay on one
+    /// line and can't grow without a limit.
+    #[test]
+    fn the_authors_words_stay_on_one_short_line() {
+        let long = format!("\"on\\nhold\\e[31m\\u202E {}\"", "x".repeat(500));
+        let raw = format!("---\nstatus: {long}\n---\n# T\n");
+        let doc = parse_document_str(Path::new("docs/a.md"), &raw).unwrap();
+        let words = doc.declared_status.unwrap();
+        assert!(words.starts_with("on hold [31m\u{FFFD} xx") && words.ends_with('…'));
+        assert_eq!(words.chars().count(), 81);
     }
 }

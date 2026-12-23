@@ -4,6 +4,7 @@ use std::process::ExitCode;
 
 use anyhow::Result;
 use ply_core::overview::{overview, Overview, OverviewDoc};
+use ply_core::unread::UnreadMarkdown;
 
 pub(super) fn cmd_overview(root: &Path, json: bool) -> Result<ExitCode> {
     let report = overview(root)?;
@@ -23,6 +24,28 @@ fn count(n: usize) -> String {
 // terminal line even when a filename contains a control character.
 fn display(text: &str) -> String {
     text.replace(char::is_control, "�")
+}
+
+/// How many Markdown files Ply doesn't read, and where they are.
+pub(super) fn unread(markdown: &UnreadMarkdown) -> Option<String> {
+    if markdown.files == 0 {
+        return None;
+    }
+    let mut places: Vec<String> = (markdown.places.iter())
+        .map(|place| match place.files {
+            1 => display(&place.path),
+            files => format!("{} ({files})", display(&place.path)),
+        })
+        .collect();
+    if markdown.more_places > 0 {
+        places.push(format!("and {} more", markdown.more_places));
+    }
+    Some(format!(
+        "{} Markdown file{} outside the doc roots: {}",
+        markdown.files,
+        if markdown.files == 1 { "" } else { "s" },
+        places.join(", ")
+    ))
 }
 
 fn label(doc: &OverviewDoc) -> String {
@@ -62,6 +85,11 @@ fn show(r: &Overview) {
             "  Outside project.docs in ply.toml · {}",
             display(&r.unlisted_preset_roots.join(", "))
         );
+    }
+
+    if let Some(unread) = unread(&r.unread_markdown) {
+        println!("  Not read · {unread}");
+        println!("  To include one, add it to docs in ply.toml.");
     }
 
     if r.searchable_docs == 0 {

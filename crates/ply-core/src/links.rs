@@ -440,7 +440,7 @@ pub(crate) fn stale_links(repo_root: &Path, kg: &KnowledgeGraph) -> Vec<Diagnost
                 link,
                 None,
                 format!(
-                    "{named} matches only docs that are archived, deprecated, or superseded, so it links nothing: a link never brings such a doc back"
+                    "{named} matches only docs that are archived, deprecated, rejected, or superseded, so it links nothing: a link never brings such a doc back"
                 ),
                 "remove the entry, or keep it for the next doc that the path matches".to_string(),
             ));
@@ -914,6 +914,17 @@ mod tests {
             ]
         );
         assert!(report.passes(true));
+
+        // The note names the status that put the doc out of force. The path of
+        // this doc holds no name of a status, because the note repeats it.
+        for status in ["archived", "deprecated", "rejected", "superseded"] {
+            let text = format!("---\nstatus: {status}\n---\n# Out\n");
+            repo.write("docs/replaced.md", &text);
+            let report = repo.check();
+            let named = |d: &&Diagnostic| d.code == LINK_RETIRED_DOC && d.line == 7;
+            let note = report.diagnostics.iter().find(named).unwrap();
+            assert!(note.message.contains(status), "{}", note.message);
+        }
     }
 
     /// A path rule says what a doc is, and a link says what code it's about.

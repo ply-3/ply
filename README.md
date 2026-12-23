@@ -125,7 +125,7 @@ The following fields and anchors are supported:
 
 - **`kind`**: `invariant`, `contract`, `spec`, `adr`, `runbook`, `view`, `scratch`, or `doc`. Without frontmatter, Ply infers the kind from folder names.
 - **`authority`**: `binding`, `advisory`, `historical`, or `ephemeral`. Invariants and contracts default to binding, specs, runbooks, and docs to advisory, ADRs to historical, and views and scratch notes to ephemeral. Ply never infers binding authority from a path. For the reasons, see [ADR-002](./docs/adrs/002-lock-as-ledger-and-evidence-tiers.md).
-- **`status`**: `superseded`, `deprecated`, and `archived` docs are inactive. They leave the lock and agent context.
+- **`status`**: `draft`, `proposed`, `accepted`, `active`, `approved`, `implemented`, `verified`, `stale`, `superseded`, `deprecated`, `rejected`, or `archived`, in any case. The last four are inactive: they leave the lock and agent context. If the text says more and its meaning is clear, the first word decides: `superseded by ADR-0123` is superseded, and `accepted; supersedes ADR-0045` is accepted. Any other text, such as `on hold` or `accepted in part`, is `unknown`: Ply still reads the doc and doesn't treat it as in force, and `ply check` prints the note `N_STATUS_NOT_LISTED`. `ply search` and `ply context` show your words beside the status. A binding doc needs the name of a status alone, and anything else is an error.
 - **Anchors**: `ply check` verifies `sym`, `file`, `test`, `proto`, and `table` anchors. A `proto` anchor names a protobuf definition with dots, such as `billing.v1.Invoice`, and a `table` anchor names a SQL table, view, column, or constraint, such as `billing.invoices.amount_cents`. If Ply indexes no definition of that kind, the anchor is the warning `W_UNCHECKED_ANCHOR`, because `code` might leave its folder out. Ply parses `route` and `ext` anchors and reports them as unverified notes. A `[[doc-id]]` link points to another doc, and a broken link is an error.
 
 ### Drift severity
@@ -154,7 +154,7 @@ Drift is per symbol. Ply hashes each anchored symbol's own text and doesn't foll
 
 | Command | What it does |
 | :--- | :--- |
-| `ply` or `ply overview` | Shows which docs are searchable, which have working code links, and which lack links or have unresolved references. `ply overview --json` lists every searchable doc. |
+| `ply` or `ply overview` | Shows which docs are searchable, which have working code links, and which lack links or have unresolved references. It also names the Markdown files that Ply doesn't read. `ply overview --json` lists every searchable doc. |
 | `ply init` | Writes `ply.toml`, unless the file exists, with the code roots that hold source files, and prints them. It also lists the other folders that hold source files, which aren't indexed. Then it shows the overview. |
 | `ply check` | Resolves every anchor and compares hashes with `.ply/anchors.lock`. `--strict` fails on warnings too. `--json` prints the report, with `schema_version` and `passed`. |
 | `ply ack [DOC_ID...]` | Records the current docs and code in the lock, for the whole repository or for the named docs. `--dry-run` shows what it would record. |
@@ -200,7 +200,7 @@ always_include_kinds = ["invariant", "contract"]
 
 `exclude_kinds` leaves docs of those kinds out of `ply context`, except binding docs. If you take `invariant` or `contract` out of `always_include_kinds`, a binding doc of that kind that doesn't anchor the target file is listed as omitted, without its text.
 
-A doc with the status `draft`, `proposed`, or `stale` isn't in force, so it comes after every current doc in `ply context`. The exception is a binding doc that anchors the target file, which is always included, with its status. To work on a proposal, select it with `--change`.
+A doc with the status `draft`, `proposed`, or `stale`, or one that Ply doesn't list, isn't in force, so it comes after every current doc in `ply context`. The exception is a binding doc that anchors the target file, which is always included, with its status. To work on a proposal, select it with `--change`.
 
 When `code` in `ply.toml` names a folder that doesn't exist, `ply check` reports an `N_MISSING_CODE_ROOT` note for it. A note doesn't fail `--strict`. Without `ply.toml`, or when it doesn't set `code`, Ply reads the default roots that exist and reports nothing about the others.
 
@@ -256,6 +256,8 @@ ply search "session timeout" --for src/auth --authority binding
 Search ignores case and splits identifiers into words. Current docs come first unless you select a change. Within each group, sections matching more words rank higher, with extra weight for headings. Partial matches are included. The first page shows up to ten sections. Use `--limit` and `--offset` to read further.
 
 Repeat `--kind` or `--authority` to include multiple values. Use `--for` only when you want docs linked to an existing file or folder. Search respects the agent's kind exclusions and skips inactive docs unless you pass `--include-inactive`. A hit creates no link and makes no claim about implementation progress.
+
+Ply searches only the docs that it reads. If the repository holds other Markdown files, the output counts them and names their folders, as in `Not searched · 3 Markdown files outside the doc roots: spec (2), STYLE.md`. JSON and the MCP tool report them in `unread_markdown`. To search a folder, add it to `docs` in `ply.toml`. The count leaves out hidden folders, nested repositories, and the folders that hold dependencies or build output by their usual names: `node_modules`, `vendor`, `venv`, `target`, `build`, `dist`, and `__pycache__`. It doesn't read `.gitignore`.
 
 ### Link docs to code without editing them
 
