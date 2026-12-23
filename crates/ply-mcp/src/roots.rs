@@ -115,6 +115,20 @@ pub(crate) fn within(root: &Path, uris: &[String]) -> bool {
         .any(|listed| root.starts_with(listed))
 }
 
+// Clients send file:///C:/... even when canonicalize returns \\?\C:\...
+#[cfg(test)]
+pub(crate) fn uri(path: &Path) -> String {
+    let path = path.to_string_lossy().replace(' ', "%20");
+    if cfg!(windows) {
+        format!(
+            "file:///{}",
+            path.trim_start_matches(r"\\?\").replace('\\', "/")
+        )
+    } else {
+        format!("file://{path}")
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use std::fs;
@@ -157,10 +171,6 @@ mod tests {
         }
         fs::create_dir_all(&dir).unwrap();
         dir.canonicalize().unwrap()
-    }
-
-    fn uri(path: &Path) -> String {
-        format!("file://{}", path.to_string_lossy().replace(' ', "%20"))
     }
 
     /// A root holds itself and what is below it, and nothing beside it. A

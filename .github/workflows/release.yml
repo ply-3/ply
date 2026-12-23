@@ -107,6 +107,7 @@ jobs:
           if-no-files-found: error
 
   npm:
+    if: ${{ !failure() && !cancelled() }}
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -126,6 +127,7 @@ jobs:
           if-no-files-found: error
 
   test-npm:
+    if: ${{ !failure() && !cancelled() }}
     needs: npm
     strategy:
       fail-fast: false

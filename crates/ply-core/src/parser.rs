@@ -225,7 +225,7 @@ fn parse_text(
 
     let document = Document {
         id,
-        path: rel_path.to_path_buf(),
+        path: ply_ast::repository_path(rel_path),
         title,
         kind,
         status,

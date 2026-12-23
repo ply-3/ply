@@ -494,18 +494,19 @@ mod tests {
     /// a cache bug, and `PLY_CACHE_DIR` moves it, for a CI job that keeps it.
     #[test]
     fn cache_location_comes_from_the_environment() {
+        let absolute = if cfg!(windows) { "C:/cache" } else { "/c" };
         let config = |vars: &[(&str, &str)]| CacheConfig::from_lookup(lookup(vars), binary);
         assert_eq!(
-            config(&[("PLY_NO_CACHE", "1"), ("PLY_CACHE_DIR", "/c")]),
+            config(&[("PLY_NO_CACHE", "1"), ("PLY_CACHE_DIR", absolute)]),
             None
         );
         assert_eq!(
-            config(&[("PLY_NO_CACHE", "0"), ("PLY_CACHE_DIR", "/c")]).map(|c| c.dir),
-            Some(PathBuf::from("/c"))
+            config(&[("PLY_NO_CACHE", "0"), ("PLY_CACHE_DIR", absolute)]).map(|c| c.dir),
+            Some(PathBuf::from(absolute))
         );
         assert_eq!(
-            config(&[("PLY_NO_CACHE", ""), ("PLY_CACHE_DIR", "/c")]).map(|c| c.dir),
-            Some(PathBuf::from("/c"))
+            config(&[("PLY_NO_CACHE", ""), ("PLY_CACHE_DIR", absolute)]).map(|c| c.dir),
+            Some(PathBuf::from(absolute))
         );
         let home = config(&[("HOME", "/h"), ("LOCALAPPDATA", "/l")]).map(|c| c.dir);
         let expected = if cfg!(windows) {
@@ -525,7 +526,7 @@ mod tests {
         assert_eq!(config(&[("PLY_CACHE_DIR", "target/c")]), None);
         // Without an identity for the binary, a cache can't be trusted.
         assert_eq!(
-            CacheConfig::from_lookup(lookup(&[("PLY_CACHE_DIR", "/c")]), || None),
+            CacheConfig::from_lookup(lookup(&[("PLY_CACHE_DIR", absolute)]), || None),
             None
         );
     }
