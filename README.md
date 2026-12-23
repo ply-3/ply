@@ -257,7 +257,27 @@ Search ignores case and splits identifiers into words. Current docs come first u
 
 Repeat `--kind` or `--authority` to include multiple values. Use `--for` only when you want docs linked to an existing file or folder. Search respects the agent's kind exclusions and skips inactive docs unless you pass `--include-inactive`. A hit creates no link and makes no claim about implementation progress.
 
-Ply searches only the docs that it reads. If the repository holds other Markdown files, the output counts them and names their folders, as in `Not searched · 3 Markdown files outside the doc roots: spec (2), STYLE.md`. JSON and the MCP tool report them in `unread_markdown`. To search a folder, add it to `docs` in `ply.toml`. The count leaves out hidden folders, nested repositories, and the folders that hold dependencies or build output by their usual names: `node_modules`, `vendor`, `venv`, `target`, `build`, `dist`, and `__pycache__`. It doesn't read `.gitignore`.
+The results hold only the docs that Ply reads. `ply search` also looks through the other Markdown files in the repository, and lists up to three of them before the results:
+
+```text
+Outside the doc roots · 1 of 24 Markdown files matches as many words as the best section of a doc. Ply can't say whether a file there is current.
+To search a file there as a doc, add it to docs in ply.toml.
+
+spec/limits.md:3-5  ## Retry limit
+  outside the doc roots
+  matches `limit retry`
+  Three in a day.
+```
+
+The following rules apply to that list:
+
+- **A file is listed only if it's a close match**: one of its sections matches at least as many of your words as the best section of a doc does. If no file does, one line counts the files and names their folders.
+- **A listed file isn't a doc**: it has no authority, and it's in no count. To search it with your docs, add it or its folder to `docs` in `ply.toml`.
+- **Retired files stay out**: a file is listed only with `--include-inactive` if its frontmatter retires it, or if a rule in `ply.toml` or the archive folder of a root `openspec/` does. The line `Not listed` counts these files, and the ones that Ply can't read: files over 1 MiB, in UTF-16, or that it can't open.
+- **A filter turns the list off**: with `--kind`, `--authority`, or `--for`, Ply searches only docs, because it doesn't know the kind, the authority, or the links of another file.
+- **Some files don't count**: Ply leaves out files that match your Git ignore rules, even if Git tracks them, hidden files and folders, nested repositories, and the folders that hold dependencies or build output by their usual names: `node_modules`, `vendor`, `venv`, `target`, `build`, `dist`, and `__pycache__`.
+
+JSON and the MCP tool have the list in `outside_matches`, which is `null` if a filter turned it off, and the count and the folders in `unread_markdown`.
 
 ### Link docs to code without editing them
 
@@ -426,7 +446,7 @@ The server offers four tools.
 | Tool | What it returns |
 | :--- | :--- |
 | `ply_context` | The Markdown that `ply context --for <file>...` prints for `paths`, with `token_budget` and `change`. A second block lists a hash for each doc. To get a later bundle without the text of a doc that the agent holds, pass its hash in `exclude_doc_hashes`. |
-| `ply_search` | The JSON from `ply search --json` for `query`. Use `kinds`, `authorities`, `path` (the CLI’s `--for`), `change`, `include_inactive`, `limit`, and `offset` to narrow or page the results. |
+| `ply_search` | The JSON from `ply search --json` for `query`, with close matches from outside the doc roots in `outside_matches`. Use `kinds`, `authorities`, `path` (the CLI’s `--for`), `change`, `include_inactive`, `limit`, and `offset` to narrow or page the results. |
 | `ply_check` | What `ply check --json` prints, with one diagnostic for one cause and 100 diagnostics at most. `collapsed`, `min_severity`, `limit`, and `offset` change the view. |
 | `ply_diff` | What `ply diff <base> --json` prints, without the evidence and with 100 unacknowledged items at most. `include_evidence`, `min_severity`, `limit`, and `offset` change the view. The evidence comes with the items that it's for. |
 

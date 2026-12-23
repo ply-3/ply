@@ -529,6 +529,7 @@ mod stdio {
         );
         write(&root, delta, "# Session token\nOnly in a proposal.");
         write(&root, archived, "# Session token\nOld policy.");
+        write(&root, "notes/login.md", "# Session token\n");
         let before = files(&root);
         let mut client = Client::start(&root, true, json!({}));
         let got = client.json("ply_search", json!({"query":"Session token"}));
@@ -539,6 +540,8 @@ mod stdio {
         assert_eq!(got["view"]["matched"], 2);
         assert_eq!(got["unlinked_docs"], 2);
         assert_eq!(got["results"][0]["path"], spec);
+        let outside = &got["outside_matches"]["results"];
+        assert_eq!(outside[0]["path"], "notes/login.md");
         assert_eq!(got["results"][0]["heading"], "### Requirement: Login");
         assert_eq!(got["results"][0]["evidence"], "prose");
         assert_eq!(got["results"][0]["progress"], "unknown");
@@ -562,6 +565,7 @@ mod stdio {
                 ]
             )
         );
+        assert!(selected["outside_matches"].is_null());
         assert_eq!(selected["results"][0]["path"], delta);
         assert_eq!(selected["results"][0]["current"], false);
         assert_eq!(selected["view"]["matched"], 3);

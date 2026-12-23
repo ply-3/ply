@@ -3,7 +3,7 @@
 
 use std::cmp::Reverse;
 use std::collections::BTreeSet;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::{bail, Result};
@@ -13,9 +13,10 @@ use serde::Serialize;
 use crate::graph::{is_excluded, LinkQuery};
 use crate::links::Files;
 use crate::lock::FileAnchors;
-use crate::parser::DocOutline;
+use crate::parser::{parse_outside, DocOutline};
 use crate::query::SCHEMA_VERSION;
-use crate::unread::{unread_markdown, UnreadMarkdown};
+use crate::sources::DocRules;
+use crate::unread::{group, unread_files, UnreadMarkdown};
 use crate::{
     Authority, DocKind, DocStatus, Document, Evidence, KnowledgeGraph, PlyConfig, Relevance,
     RelevanceOrigin, View,
@@ -23,6 +24,15 @@ use crate::{
 
 pub const DEFAULT_LIMIT: usize = 10;
 pub const MAX_LIMIT: usize = 1000;
+/// The most files that a search lists from outside the doc roots.
+pub const MAX_OUTSIDE: usize = 3;
+/// The largest file that a search reads outside the doc roots, in bytes. Only
+/// a tool writes a longer one, and parsing takes many times its size in memory.
+const MAX_OUTSIDE_BYTES: u64 = 1 << 20;
+/// The fewest files that are worth a thread of their own.
+const MIN_SHARE: usize = 64;
+/// The most terms to compare one by one with each word.
+const FEW_TERMS: usize = 16;
 
 /// Text, filters, and page shared by both callers. File arguments pass
 /// through the same repository boundary checks as `ply context` first.
@@ -42,8 +52,12 @@ pub struct SearchOutput {
     pub query: String,
     pub searched_docs: usize,
     pub unlinked_docs: usize,
-    /// What the search didn't read, whatever the filters are.
+    /// The Markdown files that no doc root covers, whatever the filters are.
     pub unread_markdown: UnreadMarkdown,
+    /// What matches in those files. `null` means that Ply didn't search them,
+    /// because the search has a filter that they can't pass: Ply doesn't know
+    /// their kind, authority, or links.
+    pub outside_matches: Option<OutsideMatches>,
     pub view: View,
     pub results: Vec<SearchHit>,
 }
@@ -71,6 +85,44 @@ pub struct SearchHit {
     pub progress: &'static str,
 }
 
+/// The files outside the doc roots with a section that matches at least as many
+/// of the query's words as the best section of the docs does. A weaker match is left out,
+/// because it would put a list above almost every page of results. The files
+/// stay apart from the results, because Ply doesn't know that anybody keeps
+/// them up to date.
+#[derive(Debug, Default, Serialize)]
+pub struct OutsideMatches {
+    /// How many files there are. `results` holds the [`MAX_OUTSIDE`] best.
+    pub files: usize,
+    /// How many more there would be if they weren't retired.
+    pub inactive: usize,
+    /// How many more there would be if `exclude_kinds` didn't name their kind.
+    pub excluded: usize,
+    /// How many files Ply didn't search, because they're larger than 1 MiB,
+    /// aren't UTF-8, or can't be opened.
+    pub not_searched: usize,
+    pub results: Vec<OutsideHit>,
+}
+
+/// The best section of one file. It has no authority and no evidence, because
+/// Ply doesn't read the file as a doc.
+#[derive(Debug, Serialize)]
+pub struct OutsideHit {
+    pub path: String,
+    pub heading: Option<String>,
+    pub start_line: usize,
+    pub end_line: usize,
+    pub excerpt: String,
+    /// Present only if the file says that it isn't in force. Without it, Ply
+    /// doesn't know.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub status: Option<DocStatus>,
+    /// See [`Document::declared_status`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub declared_status: Option<String>,
+    pub relevance: Vec<Relevance>,
+}
+
 /// Visit the words of identifiers and prose in a single pass. Split before
 /// the T in both sessionToken and HTTPToken, keeping UTF-8 byte offsets.
 fn words(text: &str, mut visit: impl FnMut(usize, &str)) {
@@ -93,6 +145,17 @@ fn words(text: &str, mut visit: impl FnMut(usize, &str)) {
     }
     if start < text.len() {
         visit(start, &text[start..]);
+    }
+}
+
+/// The search term that `word` is, in any case. Most words are ASCII, and
+/// comparing those with a few terms needs no copy.
+fn term_in<'a>(terms: &'a BTreeSet<String>, word: &str) -> Option<&'a str> {
+    if terms.len() <= FEW_TERMS && word.is_ascii() {
+        let mut terms = terms.iter().map(String::as_str);
+        terms.find(|term| term.eq_ignore_ascii_case(word))
+    } else {
+        terms.get(&word.to_lowercase()).map(String::as_str)
     }
 }
 
@@ -192,9 +255,9 @@ fn sections(doc: &Document, terms: &BTreeSet<String>, mut emit: impl FnMut(Secti
             let mut first = None;
             let mut line_terms = BTreeSet::new();
             words(line, |offset, word| {
-                if let Some(term) = terms.get(&word.to_lowercase()) {
+                if let Some(term) = term_in(terms, word) {
                     first.get_or_insert(offset);
-                    line_terms.insert(term.as_str());
+                    line_terms.insert(term);
                 }
             });
             found.extend(line_terms.iter().copied());
@@ -262,7 +325,139 @@ pub(crate) fn symbols_for_anchors(
     }
 }
 
+/// Where a match goes in the list: the words that it matches and the ones in
+/// its heading, most first, then whether it says that it isn't in force, then
+/// its path.
+type OutsideRank = ((Reverse<usize>, Reverse<usize>), bool, String);
+
+/// What a search learns about one file outside the doc roots.
+enum Outside {
+    NoMatch,
+    NotSearched,
+    Inactive,
+    Excluded,
+    Match(OutsideRank, Box<OutsideHit>),
+}
+
+/// The text of a file outside the doc roots, or `None` if Ply doesn't search
+/// it. That must not stop the search.
+fn read_outside(path: &Path) -> Option<String> {
+    if std::fs::metadata(path).ok()?.len() > MAX_OUTSIDE_BYTES {
+        return None;
+    }
+    let bytes = std::fs::read(path).ok()?;
+    // In UTF-16, no word would match, and that isn't the same as no match.
+    let utf16 = bytes.starts_with(&[0xFF, 0xFE]) || bytes.starts_with(&[0xFE, 0xFF]);
+    (!utf16).then(|| String::from_utf8_lossy(&bytes).into_owned())
+}
+
 impl Search {
+    /// The best section of each file in `unread` that matches at least `need`
+    /// terms, for the [`MAX_OUTSIDE`] best files.
+    fn outside(
+        &self,
+        root: &Path,
+        cfg: &PlyConfig,
+        terms: &BTreeSet<String>,
+        need: usize,
+        unread: &[PathBuf],
+    ) -> OutsideMatches {
+        let rules = cfg.sources.doc_rules(root);
+        let threads = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
+        let share = unread.len().div_ceil(threads).max(MIN_SHARE);
+        let found: Vec<_> = std::thread::scope(|scope| {
+            let workers: Vec<_> = (unread.chunks(share))
+                .map(|paths| {
+                    let look =
+                        |path: &PathBuf| self.look_outside(root, path, cfg, &rules, terms, need);
+                    scope.spawn(move || paths.iter().map(look).collect::<Vec<_>>())
+                })
+                .collect();
+            (workers.into_iter())
+                .flat_map(|worker| {
+                    (worker.join()).unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+                })
+                .collect()
+        });
+        let mut out = OutsideMatches::default();
+        let mut hits = Vec::new();
+        for file in found {
+            match file {
+                Outside::NoMatch => {}
+                Outside::NotSearched => out.not_searched += 1,
+                Outside::Inactive => out.inactive += 1,
+                Outside::Excluded => out.excluded += 1,
+                Outside::Match(place, hit) => hits.push((place, hit)),
+            }
+        }
+        hits.sort_unstable_by(|(a, _), (b, _)| a.cmp(b));
+        out.files = hits.len();
+        out.results = (hits.into_iter().take(MAX_OUTSIDE))
+            .map(|(_, hit)| *hit)
+            .collect();
+        out
+    }
+
+    /// Searches one file, and keeps its best section. One section for each
+    /// file, because the list says where to look, and a long changelog could
+    /// fill it alone.
+    fn look_outside(
+        &self,
+        root: &Path,
+        path: &Path,
+        cfg: &PlyConfig,
+        rules: &DocRules,
+        terms: &BTreeSet<String>,
+        need: usize,
+    ) -> Outside {
+        let Some(raw) = read_outside(&root.join(path)) else {
+            return Outside::NotSearched;
+        };
+        // No section holds more terms than its file, so most files need no
+        // parsing.
+        let mut held = BTreeSet::new();
+        words(&raw, |_, word| held.extend(term_in(terms, word)));
+        if held.len() < need {
+            return Outside::NoMatch;
+        }
+        let Some(doc) = parse_outside(path, &raw, rules) else {
+            return Outside::NotSearched;
+        };
+        let rank = |s: &Section| (Reverse(s.matched), Reverse(s.in_heading));
+        let mut best: Option<Section> = None;
+        sections(&doc, terms, |section| {
+            if section.matched >= need && best.as_ref().is_none_or(|b| rank(&section) < rank(b)) {
+                best = Some(section);
+            }
+        });
+        let Some(section) = best else {
+            return Outside::NoMatch;
+        };
+        if doc.is_inactive() && !self.include_inactive {
+            return Outside::Inactive;
+        }
+        if is_excluded(&doc, cfg) {
+            return Outside::Excluded;
+        }
+        let status = Some(doc.status).filter(|s| !s.is_current());
+        let path = doc.path.to_string_lossy().into_owned();
+        let place = (rank(&section), status.is_some(), path.clone());
+        let hit = OutsideHit {
+            path,
+            heading: section.heading.map(|heading| excerpt(&heading, 0)),
+            start_line: section.start,
+            end_line: section.end,
+            excerpt: section.excerpt,
+            status,
+            declared_status: doc.declared_status.filter(|_| status.is_some()),
+            relevance: vec![Relevance {
+                origin: RelevanceOrigin::Search,
+                detail: section.terms,
+            }],
+        };
+        Outside::Match(place, Box::new(hit))
+    }
+
     /// Search the repository after resolving any path and change arguments.
     /// A target may have both a lexical and a canonical spelling.
     ///
@@ -361,6 +556,8 @@ impl Search {
         }
         ranked.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
         let matched = ranked.len();
+        let best = (ranked.iter().map(|r| r.section.matched).max()).unwrap_or_default();
+        let unread = unread_files(root, &graph);
         let results: Vec<_> = ranked
             .into_iter()
             .skip(self.offset)
@@ -372,7 +569,11 @@ impl Search {
             query: self.query.clone(),
             searched_docs,
             unlinked_docs,
-            unread_markdown: unread_markdown(root, &graph),
+            unread_markdown: group(&unread),
+            outside_matches: (self.kinds.is_empty()
+                && self.authorities.is_empty()
+                && targets.is_empty())
+            .then(|| self.outside(root, cfg, &terms, best.max(1), &unread)),
             view: View {
                 collapsed: None,
                 include_evidence: None,

@@ -4,9 +4,9 @@
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
+use ignore::WalkBuilder;
 use ply_ast::is_skipped_dir_name;
 use serde::Serialize;
-use walkdir::WalkDir;
 
 use crate::graph::KnowledgeGraph;
 
@@ -32,15 +32,16 @@ pub struct UnreadPlace {
     pub files: usize,
 }
 
-/// Finds the `.md` files under `repo_root` that `graph` doesn't hold.
+/// Finds the `.md` files under `repo_root` that `graph` doesn't hold, and
+/// returns their paths from `repo_root`, in order.
 ///
-/// It leaves out hidden folders, nested repositories, linked files, and the
-/// folders that Ply never indexes, such as `node_modules`. It doesn't read
-/// `.gitignore`. A folder that can't be read counts as empty: the count is a
-/// hint, and must not stop a search.
-pub fn unread_markdown(repo_root: &Path, graph: &KnowledgeGraph) -> UnreadMarkdown {
+/// It leaves out hidden files and folders, nested repositories, linked files,
+/// the files that match one of the user's Git ignore rules, and the folders
+/// that Ply never indexes, such as `node_modules`. A folder that can't be read
+/// counts as empty: the list is a hint, and must not stop a search.
+pub(crate) fn unread_files(repo_root: &Path, graph: &KnowledgeGraph) -> Vec<PathBuf> {
     let Ok(root) = repo_root.canonicalize() else {
-        return UnreadMarkdown::default();
+        return Vec::new();
     };
     // Canonical paths compare equal however a doc root spells or links to a
     // file, such as `./docs`, or `docs/index.md` that links to `README.md`.
@@ -48,26 +49,47 @@ pub fn unread_markdown(repo_root: &Path, graph: &KnowledgeGraph) -> UnreadMarkdo
         .filter_map(|doc| root.join(&doc.path).canonicalize().ok())
         .collect();
 
+    // A rule such as `/notes/` in the user's own ignore file starts from here,
+    // and not from the folder that Ply runs in.
+    let top = (root.ancestors())
+        .find(|dir| dir.join(".git").exists())
+        .unwrap_or(&root);
+    let is_dir = |entry: &ignore::DirEntry| entry.file_type().is_some_and(|t| t.is_dir());
+    let entries = WalkBuilder::new(&root)
+        .current_dir(top)
+        // `.ignore` files configure other search tools, and say nothing here.
+        .ignore(false)
+        // Git does the same where the file system usually ignores case.
+        .ignore_case_insensitive(cfg!(any(target_os = "macos", windows)))
+        .filter_entry(move |entry| {
+            entry.depth() == 0
+                || !is_dir(entry)
+                || !(is_skipped_dir_name(&entry.file_name().to_string_lossy())
+                    || entry.path().join(".git").exists())
+        })
+        .build();
+    let mut files: Vec<PathBuf> = (entries.flatten())
+        .filter(|entry| entry.file_type().is_some_and(|t| t.is_file()))
+        .map(ignore::DirEntry::into_path)
+        .filter(|path| path.extension().is_some_and(|ext| ext == "md") && !read.contains(path))
+        .filter_map(|path| path.strip_prefix(&root).ok().map(Path::to_path_buf))
+        .collect();
+    files.sort_unstable();
+    files
+}
+
+/// Counts the Markdown files under `repo_root` that `graph` doesn't hold, and
+/// says where they are. It leaves out what Git ignores, hidden files and
+/// folders, nested repositories, linked files, and the folders that Ply never
+/// indexes.
+pub fn unread_markdown(repo_root: &Path, graph: &KnowledgeGraph) -> UnreadMarkdown {
+    group(&unread_files(repo_root, graph))
+}
+
+/// Groups `files` by the folder at the repository root.
+pub(crate) fn group(files: &[PathBuf]) -> UnreadMarkdown {
     let mut groups: BTreeMap<PathBuf, (PathBuf, usize)> = BTreeMap::new();
-    let entries = WalkDir::new(&root).into_iter().filter_entry(|entry| {
-        let name = entry.file_name().to_string_lossy();
-        entry.depth() == 0
-            || !entry.file_type().is_dir()
-            || !(name.starts_with('.')
-                || is_skipped_dir_name(&name)
-                || entry.path().join(".git").exists())
-    });
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if !entry.file_type().is_file()
-            || path.extension().is_none_or(|ext| ext != "md")
-            || read.contains(path)
-        {
-            continue;
-        }
-        let Ok(path) = path.strip_prefix(&root) else {
-            continue;
-        };
+    for path in files {
         let top = path.iter().take(1).collect();
         groups
             .entry(top)
@@ -75,7 +97,7 @@ pub fn unread_markdown(repo_root: &Path, graph: &KnowledgeGraph) -> UnreadMarkdo
                 *shared = common_folder(shared, path);
                 *files += 1;
             })
-            .or_insert_with(|| (path.to_path_buf(), 1));
+            .or_insert_with(|| (path.clone(), 1));
     }
 
     let mut places: Vec<UnreadPlace> = (groups.into_values())
@@ -187,6 +209,52 @@ mod tests {
             ],
         );
         assert_eq!(repo.unread(""), UnreadMarkdown::default());
+    }
+
+    /// An ignored folder holds what a tool wrote, or what somebody keeps to
+    /// themselves, and a search prints passages from the files listed here.
+    #[test]
+    fn files_that_git_ignores_do_not_count() {
+        let files = [
+            "docs/a.md",
+            "Pods/Lib/README.md",
+            "notes/mine.md",
+            "spec/b.md",
+        ];
+        let repo = Repo::new("ignored", &files);
+        fs::write(repo.0.join(".gitignore"), "/Pods/\n").unwrap();
+        fs::write(repo.0.join("notes/.gitignore"), "*\n").unwrap();
+        // Another tool's list says nothing about what the team keeps.
+        fs::write(repo.0.join(".ignore"), "spec\n").unwrap();
+        // Git's rules need a repository.
+        assert_eq!(repo.unread("").files, 3);
+        fs::create_dir(repo.0.join(".git")).unwrap();
+        assert_eq!(places(&repo.unread("")), [("spec/b.md", 1)]);
+        // A clone can have rules that the team doesn't share.
+        fs::create_dir(repo.0.join(".git/info")).unwrap();
+        fs::write(repo.0.join(".git/info/exclude"), "/spec/\n").unwrap();
+        assert_eq!(repo.unread("").files, 0);
+    }
+
+    #[test]
+    fn the_rules_of_the_repository_apply_in_a_subfolder() {
+        let repo = Repo::new("ignored-above", &["app/docs/a.md", "app/notes/mine.md"]);
+        fs::create_dir(repo.0.join(".git")).unwrap();
+        fs::write(repo.0.join(".gitignore"), "/app/notes/\n").unwrap();
+        let app = repo.0.join("app");
+        let graph = KnowledgeGraph::build_from_repo(&app, &PlyConfig::default()).unwrap();
+        assert_eq!(unread_markdown(&app, &graph), UnreadMarkdown::default());
+    }
+
+    /// On these systems Git ignores `notes` for the rule `Notes`, and a search
+    /// must not print from a folder that its owner believes is ignored.
+    #[cfg(any(target_os = "macos", windows))]
+    #[test]
+    fn the_rules_ignore_case_where_git_does() {
+        let repo = Repo::new("ignored-case", &["notes/mine.md"]);
+        fs::create_dir(repo.0.join(".git")).unwrap();
+        fs::write(repo.0.join(".gitignore"), "/Notes/\n").unwrap();
+        assert_eq!(repo.unread("").files, 0);
     }
 
     #[test]

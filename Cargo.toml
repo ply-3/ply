@@ -44,6 +44,7 @@ unwrap_used = "deny"
 anyhow = "1.0"
 clap = { version = "4.5", features = ["derive"] }
 hex = "0.4"
+ignore = "0.4"
 lsp-server = "0.10"
 lsp-types = "0.97"
 petgraph = "0.6"
