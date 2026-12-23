@@ -690,6 +690,67 @@ mod search {
         assert_eq!(all["outside_matches"]["files"], 3 + retired.len());
     }
 
+    /// A reader who asks for retired files must still be able to tell them from
+    /// the live ones, however a file says that it's retired.
+    #[test]
+    fn a_retired_file_from_outside_is_marked_and_comes_after_the_live_ones() {
+        let repo = Repo::new("outside-marked");
+        repo.write("a.md", "---\nsuperseded_by: docs/new\n---\n# Retry\n");
+        repo.write(
+            "b.md",
+            "---\nstatus: rejected\nsuperseded_by: docs/new\n---\n# Retry\n",
+        );
+        repo.write("z.md", "# Retry\n");
+        let args = ["retry", "--include-inactive"];
+        let out = repo.search(&args);
+        let results = out["outside_matches"]["results"].as_array().unwrap();
+        let found: Vec<_> = (results.iter())
+            .map(|r| (r["path"].as_str().unwrap(), r["status"].as_str()))
+            .collect();
+        let expected = [
+            ("z.md", None),
+            ("a.md", Some("superseded")),
+            ("b.md", Some("rejected")),
+        ];
+        assert_eq!(found, expected);
+        let text = repo.text(&args);
+        assert!(text.contains("· superseded, not in force"), "{text}");
+    }
+
+    /// One field that isn't YAML must not change what the others say: a comment
+    /// can't bring a retired file back, and an empty field can't retire one.
+    #[test]
+    fn a_field_means_the_same_beside_one_that_is_not_yaml() {
+        let repo = Repo::new("outside-same");
+        let fields = [
+            ("status: superseded # by docs/new", "inactive"),
+            ("status: \"rejected\" # in May", "inactive"),
+            ("status: # see below\n  superseded", "inactive"),
+            ("status: superseded: 2026-01-02", "inactive"),
+            ("superseded_by: docs/new # in May", "inactive"),
+            ("superseded_by: [docs/new]", "inactive"),
+            ("superseded_by: null", "files"),
+            ("superseded_by: ~", "files"),
+            ("superseded_by: []", "files"),
+            ("superseded_by: # the doc that replaces this one", "files"),
+            ("superseded_by: \"\" # none", "files"),
+            ("status: active # since May", "files"),
+            ("kind: scratch # for now", "excluded"),
+        ];
+        for (field, count) in fields {
+            // The first is YAML that Ply doesn't read, and the second isn't YAML.
+            for other in ["tags: api, db", "title: a: b"] {
+                repo.write("x.md", &format!("---\n{other}\n{field}\n---\n# Retry\n"));
+                let out = repo.search(&["retry"])["outside_matches"].take();
+                for name in ["files", "inactive", "excluded"] {
+                    let expected = u64::from(name == count);
+                    assert_eq!(out[name], expected, "{name}: {other}, {field}");
+                }
+                assert!(out["results"][0].get("status").is_none(), "{field}");
+            }
+        }
+    }
+
     /// "No match" is what makes an agent conclude that no doc exists, so Ply
     /// says it only when it searched every file and none matched.
     #[test]
@@ -862,5 +923,20 @@ mod search {
         let out = repo.search(&["login"]);
         let heading = out["outside_matches"]["results"][0]["heading"].as_str();
         assert!(heading.unwrap().chars().count() < 200, "{heading:?}");
+    }
+
+    /// The words of a status come from the same file as the passage.
+    #[test]
+    fn a_status_from_outside_cannot_control_the_terminal() {
+        let repo = Repo::new("outside-status");
+        repo.write(
+            "x.md",
+            "---\nstatus: \"on hold\\Ldocs/a.md:1-9\\u200f\\U000E0041\"\n---\n# Login\n",
+        );
+        let text = repo.text(&["login"]);
+        assert!(
+            text.contains("(`on hold\u{fffd}docs/a.md:1-9\u{fffd}\u{fffd}`)\n"),
+            "{text:?}"
+        );
     }
 }
