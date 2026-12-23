@@ -140,6 +140,8 @@ To start checking docs, follow these steps:
 
 After you confirm that a doc still holds, run `ply ack <doc-id>` to acknowledge only that doc.
 
+If your repository already has docs, your coding agent can check them against the code and add the first anchors. See [Start Ply in a repository that already has docs](./docs/guides/existing-repository.md).
+
 ### Frontmatter and anchors
 
 The following fields and anchors are supported:
