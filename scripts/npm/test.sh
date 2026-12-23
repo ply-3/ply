@@ -2,7 +2,9 @@
 # Exercise npm's actual shim and the CLI from a checkout with spaces. A
 # working global installation on a developer's machine must not mask a bug.
 set -euo pipefail
-archive=$1
+# A bare dist/name.tgz is also a GitHub owner/repository shorthand in npm.
+# Always use an explicit local file spec so no remote lookup is possible.
+archive="file:$1"
 version=$2
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -12,13 +14,19 @@ export npm_config_ignore_scripts=true
 export npm_config_audit=false
 export npm_config_fund=false
 # Try the exact tarball before the global installation can provide a shim.
-[[ "$(npx --yes --package="$archive" ply --version)" == "ply $version" ]]
+check_version() {
+  local actual
+  actual=$("$@")
+  echo "$* returned $actual"
+  [[ "$actual" == "ply $version" ]]
+}
+check_version npx --yes --package="$archive" ply --version
 npm install --global --prefix "$work/prefix" "$archive"
 case "$(node -p process.platform)" in
   win32) ply="$work/prefix/ply.cmd" ;;
   *) ply="$work/prefix/bin/ply" ;;
 esac
-[[ "$("$ply" --version)" == "ply $version" ]]
+check_version "$ply" --version
 repo="$work/first checkout"
 mkdir -p "$repo/docs"
 printf '# Session tokens\r\n\r\nRenew the session token.\r\n' > "$repo/docs/login.md"
