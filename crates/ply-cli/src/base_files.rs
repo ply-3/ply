@@ -118,8 +118,7 @@ impl<'a> BaseReader<'a> {
 /// A running `git cat-file --batch`.
 struct Batch {
     child: Child,
-    input: ChildStdin,
-    output: BufReader<ChildStdout>,
+    pipes: Option<(ChildStdin, BufReader<ChildStdout>)>,
 }
 
 enum Answer {
@@ -147,18 +146,18 @@ impl Batch {
         };
         Some(Self {
             child,
-            input,
-            output: BufReader::new(output),
+            pipes: Some((input, BufReader::new(output))),
         })
     }
 
     /// Git answers each name with `<oid> <type> <size>`, the object, and a
     /// line break, or with `<name> missing`.
     fn ask(&mut self, name: &str) -> io::Result<Answer> {
-        writeln!(self.input, "{name}")?;
-        self.input.flush()?;
+        let (input, output) = self.pipes.as_mut().ok_or(io::ErrorKind::BrokenPipe)?;
+        writeln!(input, "{name}")?;
+        input.flush()?;
         let mut header = String::new();
-        if self.output.read_line(&mut header)? == 0 {
+        if output.read_line(&mut header)? == 0 {
             return Err(io::ErrorKind::UnexpectedEof.into());
         }
         let header = header
@@ -173,7 +172,7 @@ impl Batch {
         };
         let size: usize = size.parse().map_err(|_| io::ErrorKind::InvalidData)?;
         let mut object = vec![0; size + 1];
-        self.output.read_exact(&mut object)?;
+        output.read_exact(&mut object)?;
         if object.pop() != Some(b'\n') {
             return Err(io::ErrorKind::InvalidData.into());
         }
@@ -187,9 +186,10 @@ impl Batch {
 
 impl Drop for Batch {
     fn drop(&mut self) {
-        // A batch that stopped mid-answer can be blocked on a full pipe, so
-        // it is stopped rather than waited for.
-        let _ = self.child.kill();
+        // Close both ends first, including a possibly full output pipe.
+        // Killing the Git for Windows launcher can orphan cat-file with the
+        // repository still open. Let it see EOF and release its handles.
+        drop(self.pipes.take());
         let _ = self.child.wait();
     }
 }
@@ -327,8 +327,12 @@ mod tests {
                 ("app/latin1.txt", b"caf\xe9\n"),
                 ("app/empty.md", b""),
                 ("app/gone.rs", b"pub fn gone() {}\n"),
+                // Windows forbids control characters in file names. Still
+                // exercise the fallback for both lookups below.
+                #[cfg(not(windows))]
                 ("app/line\nbreak.rs", b"pub fn broken() {}\n"),
                 ("app/end", b"different file if Git strips the CR"),
+                #[cfg(not(windows))]
                 ("app/end\r", b"trailing CR"),
                 ("outside.rs", b"pub fn outside() {}\n"),
             ],
@@ -338,7 +342,13 @@ mod tests {
         let sha = commit(&top);
         let gone = git(&top, &["rev-parse", "HEAD:app/gone.rs"]);
         let (dir, file) = gone.trim().split_at(2);
-        fs::remove_file(top.join(".git/objects").join(dir).join(file)).unwrap();
+        // Git marks loose objects read-only on Windows. Move this object
+        // out of the database so it cannot be read by either implementation.
+        fs::rename(
+            top.join(".git/objects").join(dir).join(file),
+            top.join("missing-object"),
+        )
+        .unwrap();
 
         let root = top.join("app");
         let mut paths = vec![

@@ -20,7 +20,9 @@ fail() {
   exit 1
 }
 
-[ -x "$ply" ] || fail "$ply is not an executable file."
+# Git Bash can run npm's .cmd shim even when test -x returns false.
+# Require a file here and prove it runs with --version below.
+[ -f "$ply" ] || fail "$ply is not a regular file."
 case "$tag" in
   v[0-9]*) ;;
   *) fail "'$tag' is not a release tag such as v0.1.0." ;;

@@ -89,7 +89,7 @@ fn hash_rules_version_rises_when_a_hash_changes() {
     if std::env::var_os("PLY_RECORD_HASHES").is_some() {
         fs::write(&path, &current).unwrap();
     }
-    let recorded = fs::read_to_string(&path).unwrap();
+    let recorded = fs::read_to_string(&path).unwrap().replace("\r\n", "\n");
     let only_in = |a: &str, b: &str| -> Vec<String> {
         let other: Vec<&str> = b.lines().collect();
         a.lines()
@@ -269,7 +269,9 @@ fn the_text_hash_reads_crlf_as_lf() {
                 .map(|s| (s.fqn.clone(), s.text_hash.clone()))
                 .collect()
         };
-        assert_eq!(texts(&src), texts(&src.replace('\n', "\r\n")), "{name}");
+        // The checkout may already have CRLF. Compare LF with CRLF, never CRCRLF.
+        let lf = src.replace("\r\n", "\n");
+        assert_eq!(texts(&lf), texts(&lf.replace('\n', "\r\n")), "{name}");
     }
 }
 

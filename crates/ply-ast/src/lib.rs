@@ -698,7 +698,7 @@ fn walk(
             // Links to directories are not followed, so only a linked file
             // can lead out of a root that is itself inside the repository.
             if entry.path_is_symlink() && lang::for_extension(ext).is_some() && !inside(path) {
-                let rel = path.strip_prefix(repo_root).unwrap_or(path).to_path_buf();
+                let rel = repository_path(path.strip_prefix(repo_root).unwrap_or(path));
                 outside.push((rel, OUTSIDE_ROOT.to_string()));
                 continue;
             }
@@ -708,7 +708,7 @@ fn walk(
                 }
                 continue;
             };
-            let rel = path.strip_prefix(repo_root).unwrap_or(path).to_path_buf();
+            let rel = repository_path(path.strip_prefix(repo_root).unwrap_or(path));
             let scope = language.module_scope(&rel, Some(&mut manifests));
             found(SourceFile {
                 path: path.to_path_buf(),
@@ -1205,6 +1205,18 @@ pub fn dotted_name(target: &str) -> String {
         Some(file) => format!("{file}::{name}"),
         None => name,
     }
+}
+
+/// Keep a path relative to the checkout in the spelling Git, links and the
+/// cache use. Only Windows treats a backslash as a path separator. Never
+/// rewrite a native absolute path or replace non-Unicode bytes with U+FFFD.
+pub fn repository_path(path: &Path) -> PathBuf {
+    if cfg!(windows) && path.is_relative() {
+        if let Some(text) = path.to_str() {
+            return PathBuf::from(forward_slashes(text).as_ref());
+        }
+    }
+    path.to_path_buf()
 }
 
 fn normalize_rel_path(path: &Path) -> String {

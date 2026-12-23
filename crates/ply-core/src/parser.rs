@@ -37,12 +37,8 @@ pub(crate) fn read_document(
 ) -> Result<(Document, Option<String>)> {
     let raw = fs::read_to_string(abs_path)
         .with_context(|| format!("failed to read doc {}", abs_path.display()))?;
-    let rel_path = abs_path
-        .strip_prefix(repo_root)
-        .unwrap_or(abs_path)
-        .to_path_buf();
-
-    parse_text(&rel_path, &raw, rules, import_notes)
+    let rel_path = abs_path.strip_prefix(repo_root).unwrap_or(abs_path);
+    parse_text(rel_path, &raw, rules, import_notes)
 }
 
 pub fn parse_document_str(rel_path: &Path, raw: &str) -> Result<Document> {
@@ -147,6 +143,9 @@ fn parse_text(
     rules: &DocRules,
     import_notes: bool,
 ) -> Result<(Document, Option<String>)> {
+    // Use the same path in early errors, search results and the graph.
+    let path = ply_ast::repository_path(rel_path);
+    let rel_path = path.as_path();
     let preset = rules.preset_of(rel_path);
     let mut unread_frontmatter = None;
     let (frontmatter, body, body_line_offset, note) =
@@ -233,7 +232,7 @@ fn parse_text(
 
     let document = Document {
         id,
-        path: rel_path.to_path_buf(),
+        path,
         title,
         kind,
         status,

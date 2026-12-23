@@ -147,7 +147,19 @@ mod stdio {
     }
 
     fn uri(path: &Path) -> String {
-        format!("file://{}", path.canonicalize().unwrap().display())
+        let path = path
+            .canonicalize()
+            .unwrap()
+            .to_string_lossy()
+            .replace(' ', "%20");
+        if cfg!(windows) {
+            format!(
+                "file:///{}",
+                path.trim_start_matches(r"\\?\").replace('\\', "/")
+            )
+        } else {
+            format!("file://{path}")
+        }
     }
 
     /// A client of one `ply mcp` process.
