@@ -114,7 +114,7 @@ pub struct OutsideHit {
     pub end_line: usize,
     pub excerpt: String,
     /// Present only if the file says that it isn't in force. Without it, Ply
-    /// doesn't know.
+    /// doesn't know. It's `superseded` if only `superseded_by` says so.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub status: Option<DocStatus>,
     /// See [`Document::declared_status`].
@@ -439,7 +439,13 @@ impl Search {
         if is_excluded(&doc, cfg) {
             return Outside::Excluded;
         }
-        let status = Some(doc.status).filter(|s| !s.is_current());
+        // `superseded_by` retires a file whatever its status says.
+        let status = if doc.is_inactive() && !doc.status.is_inactive() {
+            DocStatus::Superseded
+        } else {
+            doc.status
+        };
+        let status = Some(status).filter(|s| !s.is_current());
         let path = doc.path.to_string_lossy().into_owned();
         let place = (rank(&section), status.is_some(), path.clone());
         let hit = OutsideHit {
