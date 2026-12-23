@@ -41,19 +41,19 @@ Ply doesn't judge whether a doc is still true. It reports that the code a doc ci
 With Node.js 18 or later and npm, try Ply from the root of one repository. It reads your checkout without changing it. You don't need a Ply account, Rust or a configuration file.
 
 ```sh
-npx ply3
+npx ply3-cli
 ```
 
-Run `npx ply3 graph` for a terminal summary or `npx ply3 ui` for an interactive graph at the local address it prints. If you keep several repositories in a parent folder, run the command inside one of them or pass `--root path/to/repo`.
+Run `npx ply3-cli graph` for a terminal summary or `npx ply3-cli ui` for an interactive graph at the local address it prints. If you keep several repositories in a parent folder, run the command inside one of them or pass `--root path/to/repo`.
 
-The [npm package](https://www.npmjs.com/package/ply3) is `ply3`. It includes the native CLI for macOS and Linux on ARM64 and x64, and Windows on x64. To use the `ply` command in the examples below, install it once.
+The [npm package](https://www.npmjs.com/package/ply3-cli) is `ply3-cli`. It includes the native CLI for macOS and Linux on ARM64 and x64, and Windows on x64. To use the `ply` command in the examples below, install it once.
 
 ```sh
-npm install -g ply3
+npm install -g ply3-cli
 ply graph
 ```
 
-Use `npm uninstall -g ply3` to remove it. If you already installed a standalone copy, keep one installation on your PATH.
+Use `npm uninstall -g ply3-cli` to remove it. If you already installed a standalone copy, keep one installation on your PATH.
 
 ### Standalone binaries
 
