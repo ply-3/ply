@@ -1,0 +1,31 @@
+name: Test installer against the previous release rehearsal
+on:
+  pull_request:
+    paths: ['.github/workflows/npm-rehearsal.yml', 'scripts/npm/test.sh']
+permissions:
+  actions: read
+  contents: read
+jobs:
+  test:
+    if: github.event.number == 116
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-26]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          run-id: 51266928880
+          github-token: ${{ github.token }}
+          name: ply-npm
+          path: dist
+      - shell: bash
+        run: |
+          echo '74aa228d23bf575bf499e45860623434fc62a71d41284d17ebe3bd852339afaf  dist/ply3-0.3.0.tgz' | shasum -a 256 -c -
+          npm -v
+          node -v
+          bash -x scripts/npm/test.sh dist/ply3-0.3.0.tgz 0.3.0
