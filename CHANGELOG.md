@@ -4,6 +4,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 
 ## Unreleased
 
+- **Tests from Rust test macros**: a function whose only test attribute is `#[rstest]`, `#[test_case]`, `#[test_matrix]`, `#[quickcheck]`, `#[proptest]`, `#[property_test]`, `#[gtest]`, or `#[wasm_bindgen_test]` is a test, so a doc can cite it with a `test` anchor. In 0.3.0, it was a `sym`. A `sym` anchor to such a function still passes, no hash changes, and you don't need to run `ply ack`.
+- **Upgrade short `test` anchors in Rust**: a `test` anchor that matched one test can now match a second one with the same name, and `ply check` then reports `E_AMBIGUOUS_ANCHOR`. The message names both tests. Add leading path segments to the anchor, as in `[[test:billing::tests::charges_once]]`, and run `ply ack`. A `symbols(...)` query in a generated region leaves these functions out unless it sets `tests`, so run `ply render` if `ply render --check` fails.
 - **Output piped to `head`**: when the program that reads the output of `ply` stops early, as in `ply symbols | head`, `ply` no longer panics with exit code 101. The command finishes with the exit code that it has without the pipe, so `ply check` still exits with 1 when it finds an error. A failed write to a full disk is still a failure.
 
 ## 0.3.0 (2026-12-23)

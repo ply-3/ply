@@ -3,7 +3,8 @@
 //! A symbol's name is the crate name from the nearest `Cargo.toml`, the module
 //! path from the file path and any inline `mod` blocks, and the enclosing type
 //! for methods: `ply_core::graph::KnowledgeGraph::compile_context`. A test is a
-//! function with a `#[test]`-style attribute.
+//! function with `#[test]` or an attribute that takes its place, such as
+//! `#[tokio::test]` or `#[rstest]`.
 
 use std::path::Path;
 
@@ -298,16 +299,36 @@ fn outer_attributes<'t>(preceding: &[Node<'t>]) -> Vec<Node<'t>> {
     attributes
 }
 
-/// True when an item's attributes include `#[test]` or a path attribute that
-/// ends in `test`, such as `#[tokio::test]`.
+/// The attributes, by the last segment of their path, that make a function a
+/// test with no other attribute on it. `test` covers `#[test]` and
+/// `#[tokio::test]`. The rest take its place: rstest, test-case, quickcheck,
+/// test-strategy, proptest, googletest, and wasm-bindgen-test, whose tests
+/// run only on a WebAssembly target.
+const TEST_ATTRIBUTES: &[&str] = &[
+    "test",
+    "rstest",
+    "test_case",
+    "test_matrix",
+    "quickcheck",
+    "proptest",
+    "property_test",
+    "gtest",
+    "wasm_bindgen_test",
+];
+
+/// True when an item's attributes make it a test. A function under
+/// rstest_reuse's `#[template]` has `#[rstest]` too, but it only holds cases
+/// for other tests and never runs.
 fn has_test_attribute(attributes: &[Node], cx: &Collector<'_>) -> bool {
-    attributes.iter().any(|n| {
-        attribute_path(cx.text(*n))
-            .rsplit("::")
-            .next()
-            .map(str::trim)
-            == Some("test")
-    })
+    let has = |names: &[&str]| {
+        attributes.iter().any(|n| {
+            attribute_path(cx.text(*n))
+                .rsplit("::")
+                .next()
+                .is_some_and(|last| names.contains(&last.trim()))
+        })
+    };
+    has(TEST_ATTRIBUTES) && !has(&["template"])
 }
 
 /// The path of an attribute: `cfg` for `#[cfg(test)]` and `#![cfg(unix)]`.
