@@ -1,9 +1,3 @@
-#![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "the CLI writes results and diagnostics to the terminal"
-)]
-
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
 use std::ffi::OsStr;
@@ -26,6 +20,8 @@ use ply_core::report::{
 };
 use ply_core::tracked::{tracked_files, EarlierLock};
 use ply_core::verify::{HASH_RULES_CHANGED, UNCLASSIFIED_DRIFT};
+#[macro_use]
+mod out;
 mod base_files;
 mod mcp_cmd;
 mod overview;
@@ -214,13 +210,18 @@ enum Commands {
 }
 
 fn main() -> ExitCode {
-    match run() {
+    let code = match run() {
         Ok(code) => code,
         Err(err) => {
-            eprintln!("error: {err:#}");
+            errln!("error: {err:#}");
             ExitCode::FAILURE
         }
+    };
+    if let Some(err) = out::finish() {
+        errln!("error: can't write the output: {err}");
+        return ExitCode::FAILURE;
     }
+    code
 }
 
 fn discover_repo_root(start: &Path) -> PathBuf {
@@ -329,7 +330,7 @@ fn run() -> Result<ExitCode> {
 fn cmd_init(root: &Path) -> Result<ExitCode> {
     let cfg_path = root.join("ply.toml");
     if cfg_path.exists() {
-        println!("ply.toml already exists at {}", cfg_path.display());
+        outln!("ply.toml already exists at {}", cfg_path.display());
     } else {
         let mut cfg = PlyConfig::load_or_default(root)?;
         let (code, reason) = init_code_roots(root, &cfg.project.code)?;
@@ -340,10 +341,10 @@ fn cmd_init(root: &Path) -> Result<ExitCode> {
         cfg.project.docs.extend(preset_roots.iter().cloned());
         let rendered = toml::to_string_pretty(&cfg)?;
         fs::write(&cfg_path, rendered)?;
-        println!("created {}", cfg_path.display());
-        println!("code roots: {} ({reason})", cfg.project.code.join(", "));
+        outln!("created {}", cfg_path.display());
+        outln!("code roots: {} ({reason})", cfg.project.code.join(", "));
         if !preset_roots.is_empty() {
-            println!(
+            outln!(
                 "doc roots: {} (the default doc roots, and {}, which a preset reads)",
                 cfg.project.docs.join(", "),
                 preset_roots.join(", ")
@@ -351,13 +352,13 @@ fn cmd_init(root: &Path) -> Result<ExitCode> {
         }
         let others = other_source_folders(root, &cfg.project.code, &cfg.project.docs)?;
         if let Some(line) = other_source_folders_line(&others) {
-            println!("{line}");
+            outln!("{line}");
         }
     }
     // Initializing the config still succeeds if an existing doc cannot be read.
-    println!();
+    outln!();
     if let Err(err) = overview::cmd_overview(root, false) {
-        eprintln!("warning: overview unavailable: {err:#}\nRun `ply overview` after correcting the error.");
+        errln!("warning: overview unavailable: {err:#}\nRun `ply overview` after correcting the error.");
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -388,7 +389,7 @@ fn cmd_check(root: &Path, strict: bool, json_out: bool) -> Result<ExitCode> {
 
     if json_out {
         let output = CheckOutput::new(report, strict);
-        println!("{}", serde_json::to_string_pretty(&output)?);
+        outln!("{}", serde_json::to_string_pretty(&output)?);
         return Ok(exit_code(passed));
     }
 
@@ -401,20 +402,20 @@ fn cmd_check(root: &Path, strict: bool, json_out: bool) -> Result<ExitCode> {
             Severity::Warning => "warning",
             Severity::Note => "note",
         };
-        eprintln!("{label}[{}]: {}", diag.code, diag.message);
+        errln!("{label}[{}]: {}", diag.code, diag.message);
         if diag.line > 0 {
-            eprintln!("  --> {}:{}", diag.path, diag.line);
+            errln!("  --> {}:{}", diag.path, diag.line);
         } else if !diag.path.is_empty() {
-            eprintln!("  --> {}", diag.path);
+            errln!("  --> {}", diag.path);
         }
         if let Some(help) = &diag.help {
-            eprintln!("  help: {help}");
+            errln!("  help: {help}");
         }
-        eprintln!();
+        errln!();
     }
 
     let count = |severity| shown.iter().filter(|d| d.severity == severity).count();
-    println!(
+    outln!(
         "ply check: {} docs, {} source files ({} symbols), {} anchors verified, {} not checkable, in {}ms [{} errors, {} warnings]",
         kg.docs.len(),
         syms.total_files(),
@@ -426,7 +427,7 @@ fn cmd_check(root: &Path, strict: bool, json_out: bool) -> Result<ExitCode> {
         count(Severity::Warning)
     );
     let tier = |e: Evidence| report.binding_docs.values().filter(|v| **v == e).count();
-    println!(
+    outln!(
         "binding docs: {} ({} backed by a test, {} anchored to code only, {} prose only)",
         report.binding_docs.len(),
         tier(Evidence::Tested),
@@ -481,7 +482,7 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
 
     if dry_run {
         let lock_path = root.join(LOCK_PATH);
-        println!(
+        outln!(
             "dry run: {} would not be modified ({} binding docs, {} anchors)",
             lock_path.display(),
             lock.docs.len(),
@@ -491,22 +492,22 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
             LockState::Loaded(prev) => {
                 let diff = diff_locks(&prev, &lock);
                 if diff.is_empty() {
-                    println!("nothing would change since the last ack");
+                    outln!("nothing would change since the last ack");
                 } else {
-                    println!("this ack would accept:");
+                    outln!("this ack would accept:");
                     print_lock_diff(&diff, &kg);
                 }
                 if let Some(line) = carried_over_line(&diff) {
-                    println!("{line}");
+                    outln!("{line}");
                 }
             }
-            LockState::Legacy => println!("would replace a version 1 lock; every record is new"),
-            LockState::Missing => println!("would create the lock; every record is new"),
+            LockState::Legacy => outln!("would replace a version 1 lock; every record is new"),
+            LockState::Missing => outln!("would create the lock; every record is new"),
         }
     } else {
         let lock_path = write_lock_atomic(root, &lock)?;
         drop(writer);
-        println!(
+        outln!(
             "updated {} ({} binding docs, {} anchors locked)",
             lock_path.display(),
             lock.docs.len(),
@@ -518,24 +519,24 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
             LockState::Loaded(prev) => {
                 let diff = diff_locks(&prev, &lock);
                 if diff.is_empty() {
-                    println!("nothing changed since the last ack");
+                    outln!("nothing changed since the last ack");
                 } else {
-                    println!("this ack accepted:");
+                    outln!("this ack accepted:");
                     print_lock_diff(&diff, &kg);
                 }
                 if let Some(line) = carried_over_line(&diff) {
-                    println!("{line}");
+                    outln!("{line}");
                 }
             }
-            LockState::Legacy => println!("replaced a version 1 lock; every record is new"),
-            LockState::Missing => println!("created the lock; every record is new"),
+            LockState::Legacy => outln!("replaced a version 1 lock; every record is new"),
+            LockState::Missing => outln!("created the lock; every record is new"),
         }
     }
 
     // Such a record can change in the file with nothing accepted in it.
     if text_hashes_added > 0 {
         let verb = if dry_run { "would add" } else { "added" };
-        println!("{verb} a hash of the source text to {text_hashes_added} lock records from an earlier version of the lock");
+        outln!("{verb} a hash of the source text to {text_hashes_added} lock records from an earlier version of the lock");
     }
 
     let report = verify(root, &kg, &syms, &LockState::Loaded(lock), &cfg);
@@ -552,7 +553,7 @@ fn cmd_ack(root: &Path, doc_ids: &[String], dry_run: bool) -> Result<ExitCode> {
         .count();
     if unresolved > 0 {
         let verb = if dry_run { "would not be" } else { "were not" };
-        eprintln!(
+        errln!(
             "warning: {unresolved} anchors do not resolve and {verb} locked; run `ply check` for details"
         );
     }
@@ -581,16 +582,16 @@ fn print_lock_diff(diff: &LockDiff, kg: &KnowledgeGraph) {
         }
     };
     for doc in &diff.intent_changed {
-        println!("  binding doc edited:     {doc}");
+        outln!("  binding doc edited:     {doc}");
     }
     for doc in &diff.binding_removed {
-        println!("  binding doc removed or downgraded: {doc}");
+        outln!("  binding doc removed or downgraded: {doc}");
     }
     for doc in &diff.binding_added {
-        println!("  binding doc added:      {doc}");
+        outln!("  binding doc added:      {doc}");
     }
     for r in &diff.reacked {
-        println!(
+        outln!(
             "  drift acknowledged:     {} <-> {} ({}){}",
             r.doc,
             r.anchor,
@@ -599,26 +600,26 @@ fn print_lock_diff(diff: &LockDiff, kg: &KnowledgeGraph) {
         );
     }
     for (doc, anchor) in &diff.files_reacked {
-        println!(
+        outln!(
             "  drift acknowledged:     {doc} <-> {anchor} (file content changed){}",
             tag(doc)
         );
     }
     if !diff.rehashed.is_empty() {
-        println!(
+        outln!(
             "  written under new hash rules, so Ply can't tell whether they changed: {}",
             diff.rehashed.len()
         );
         for r in &diff.rehashed {
             let what = r.anchor.as_deref().unwrap_or("(binding doc text)");
-            println!("    {} <-> {what}{}", r.doc, tag(&r.doc));
+            outln!("    {} <-> {what}{}", r.doc, tag(&r.doc));
         }
     }
     for (doc, anchor) in &diff.anchors_removed {
-        println!("  anchor removed:         {doc} <-> {anchor}{}", tag(doc));
+        outln!("  anchor removed:         {doc} <-> {anchor}{}", tag(doc));
     }
     for (doc, anchor) in &diff.anchors_added {
-        println!("  anchor added:           {doc} <-> {anchor}{}", tag(doc));
+        outln!("  anchor added:           {doc} <-> {anchor}{}", tag(doc));
     }
 }
 
@@ -738,7 +739,7 @@ fn links_at_ref(root: &Path, base: &str, commit: &str) -> Result<Links> {
     match git_show_file(root, commit, LINKS_PATH)? {
         BaseFile::Missing | BaseFile::Binary => Ok(Links::default()),
         BaseFile::Text(raw) => Ok(Links::parse(&raw).unwrap_or_else(|err| {
-            eprintln!(
+            errln!(
                 "note: `{LINKS_PATH}` at `{base}` doesn't parse, so Ply compares with no links there: {err:#}"
             );
             Links::default()
@@ -1042,7 +1043,7 @@ fn build_diff_report_with_syms(
             Some(_) => "compares as if the base had no record for it",
             None => "reports the doc's text as edited, or as removed if it has no record now",
         };
-        eprintln!(
+        errln!(
             "note: in the lock at `{base}`, {duplicate}; Ply can't tell which one was acknowledged, so it {effect}"
         );
     }
@@ -1050,7 +1051,7 @@ fn build_diff_report_with_syms(
         LockState::Loaded(lock) => lock,
         LockState::Missing => Lock::default(),
         LockState::Legacy => {
-            eprintln!(
+            errln!(
                 "note: the lock at `{base}` is version 1 and is not comparable; every record is shown as new"
             );
             Lock::default()
@@ -1165,7 +1166,7 @@ fn build_diff_report_with_syms(
         match count_changed_files(&old, old_cfg, &kg, &syms, listed(&changed), &mut reader) {
             Ok(count) => Some(count),
             Err(err) => {
-                eprintln!("note: can't count the changed files that Ply tracks: {err:#}");
+                errln!("note: can't count the changed files that Ply tracks: {err:#}");
                 None
             }
         };
@@ -1542,13 +1543,13 @@ fn cmd_diff(root: &Path, base: &str, opts: DiffOptions) -> Result<ExitCode> {
 
     match (opts.format, stdout_payload) {
         (DiffFormat::Json | DiffFormat::Markdown, Some(payload)) => {
-            println!("{payload}");
+            outln!("{payload}");
         }
         _ => {
             if report.is_clean() {
-                println!("ply diff {base}: {}", clean_summary(&report));
+                outln!("ply diff {base}: {}", clean_summary(&report));
             } else {
-                println!(
+                outln!(
                     "ply diff {base}: {} unacknowledged, {} acknowledgments ({} drift), {} binding added, {} binding removed",
                     report.counts.unacknowledged,
                     report.counts.acknowledgments,
@@ -1557,37 +1558,37 @@ fn cmd_diff(root: &Path, base: &str, opts: DiffOptions) -> Result<ExitCode> {
                     report.counts.binding_removed
                 );
                 if let Some(line) = noted_drift_line(&report) {
-                    println!("{line}");
+                    outln!("{line}");
                 }
-                println!("{}.", tracked_files_clause(&report));
+                outln!("{}.", tracked_files_clause(&report));
                 if !report.unacknowledged.is_empty() {
-                    println!("unacknowledged:");
+                    outln!("unacknowledged:");
                     for item in &report.unacknowledged {
                         let tag = if item.is_binding { " [binding]" } else { "" };
-                        println!("  [{}] {}: {}{tag}", item.code, item.path, item.message);
+                        outln!("  [{}] {}: {}{tag}", item.code, item.path, item.message);
                     }
                 }
                 if !report.acknowledged.is_empty() {
-                    println!("acknowledged since `{base}`:");
+                    outln!("acknowledged since `{base}`:");
                     print_lock_diff(&report.acknowledged, &kg);
                 }
                 if !report.retired.is_empty() {
-                    println!("docs retired since `{base}`:");
+                    outln!("docs retired since `{base}`:");
                     for retired in &report.retired {
                         let tag = if retired.is_binding { " [binding]" } else { "" };
-                        println!("  {}: {}{tag}", retired.doc, retired.cause);
+                        outln!("  {}: {}{tag}", retired.doc, retired.cause);
                     }
                 }
                 if let Some(line) = retired_unknown_line(&report) {
-                    println!("{line}");
+                    outln!("{line}");
                 }
                 if !report.binding_added.is_empty() || !report.binding_removed.is_empty() {
-                    println!("binding docs added or removed:");
+                    outln!("binding docs added or removed:");
                     for doc in &report.binding_added {
-                        println!("  added:                 {doc}");
+                        outln!("  added:                 {doc}");
                     }
                     for doc in &report.binding_removed {
-                        println!("  removed or downgraded: {doc}");
+                        outln!("  removed or downgraded: {doc}");
                     }
                 }
             }
@@ -1610,9 +1611,9 @@ fn cmd_context(
     let compiled = compiled_context(root, paths, budget, change)?;
 
     if json_out {
-        println!("{}", serde_json::to_string_pretty(&compiled)?);
+        outln!("{}", serde_json::to_string_pretty(&compiled)?);
     } else {
-        print!("{}", compiled.markdown());
+        out!("{}", compiled.markdown());
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -1859,11 +1860,11 @@ fn cmd_graph(root: &Path, json_out: bool) -> Result<ExitCode> {
     if json_out {
         let mut docs: Vec<_> = kg.docs.values().collect();
         docs.sort_by(|a, b| a.id.cmp(&b.id));
-        println!("{}", serde_json::to_string_pretty(&docs)?);
+        outln!("{}", serde_json::to_string_pretty(&docs)?);
         return Ok(ExitCode::SUCCESS);
     }
 
-    println!(
+    outln!(
         "Ply Knowledge Graph: {} nodes, {} edges",
         kg.graph.node_count(),
         kg.graph.edge_count()
@@ -1871,7 +1872,7 @@ fn cmd_graph(root: &Path, json_out: bool) -> Result<ExitCode> {
     let mut docs: Vec<_> = kg.docs.values().collect();
     docs.sort_by(|a, b| a.id.cmp(&b.id));
     for doc in docs {
-        println!(
+        outln!(
             "  [{:9}] {:34} ({} anchors, ~{} tok)",
             doc.kind.as_str(),
             doc.id,
@@ -1886,7 +1887,7 @@ fn cmd_manifest(root: &Path) -> Result<ExitCode> {
     let cfg = PlyConfig::load_or_default(root)?;
     let kg = KnowledgeGraph::build_from_repo(root, &cfg)?;
     let manifest = ply_federation::build_manifest(&cfg.project.name, &kg);
-    println!("{}", serde_json::to_string_pretty(&manifest)?);
+    outln!("{}", serde_json::to_string_pretty(&manifest)?);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1897,7 +1898,7 @@ fn cmd_hover(root: &Path, symbol: &str) -> Result<ExitCode> {
     let lock = load_lock(root)?;
     let report = verify(root, &kg, &syms, &lock, &cfg);
     let card = ply_lsp::hover_for_symbol(&kg, &syms, &report, symbol)?;
-    println!("{}", serde_json::to_string_pretty(&card)?);
+    outln!("{}", serde_json::to_string_pretty(&card)?);
     Ok(ExitCode::SUCCESS)
 }
 
@@ -1961,18 +1962,18 @@ fn cmd_symbols(root: &Path, paths: &[String], json_out: bool) -> Result<ExitCode
                 })
             })
             .collect();
-        println!("{}", serde_json::to_string_pretty(&rows)?);
+        outln!("{}", serde_json::to_string_pretty(&rows)?);
         return Ok(ExitCode::SUCCESS);
     }
 
     for row in &rows {
         if let Some(anchor) = &row.anchor {
-            println!("{anchor}\t{}:{}\t{}", row.file, row.line, row.kind);
+            outln!("{anchor}\t{}:{}\t{}", row.file, row.line, row.kind);
         }
     }
     let unnamed = rows.iter().filter(|row| row.anchor.is_none()).count();
     if unnamed > 0 {
-        eprintln!(
+        errln!(
             "{unnamed} symbols share a full name and a file with another symbol, so no anchor names one of them alone; `--json` lists them"
         );
     }
@@ -1982,7 +1983,7 @@ fn cmd_symbols(root: &Path, paths: &[String], json_out: bool) -> Result<ExitCode
         } else {
             format!(" under {}", paths.join(", "))
         };
-        eprintln!(
+        errln!(
             "no symbols are indexed{scope}; `ply symbols` reads the code roots in ply.toml ({})",
             cfg.project.code.join(", ")
         );
@@ -1992,7 +1993,7 @@ fn cmd_symbols(root: &Path, paths: &[String], json_out: bool) -> Result<ExitCode
 
 fn cmd_ui(root: &Path, port: u16) -> Result<ExitCode> {
     let server = ply_ui::UiServer::bind(root, port)?;
-    println!(
+    outln!(
         "ply ui: serving {} at {} (read-only; press Ctrl-C to stop)",
         root.display(),
         server.url()
@@ -2003,7 +2004,7 @@ fn cmd_ui(root: &Path, port: u16) -> Result<ExitCode> {
 
 fn cmd_build(root: &Path, out: &Path, code_pages: bool) -> Result<ExitCode> {
     let summary = ply_ui::build_site(root, out, code_pages)?;
-    println!(
+    outln!(
         "ply build: wrote {} docs to {} ({}). Open index.html in a browser, or publish the directory.",
         summary.docs,
         summary.out.display(),

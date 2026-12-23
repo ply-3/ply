@@ -72,7 +72,7 @@ fn show_outside(output: &SearchOutput) {
         return;
     };
     let Some(outside) = &output.outside_matches else {
-        println!("Not searched with a filter · {unread}");
+        outln!("Not searched with a filter · {unread}");
         return;
     };
     let more = |n: usize, what: &str| (n > 0).then(|| format!("{n} {what}"));
@@ -90,9 +90,9 @@ fn show_outside(output: &SearchOutput) {
             0 => "No match",
             _ => "No match as close as the best section of a doc",
         };
-        println!("{result} in {unread}");
+        outln!("{result} in {unread}");
     } else {
-        println!(
+        outln!(
             "Outside the doc roots · {} of {} Markdown files match{}{}. Ply can't say whether a file there is current.",
             outside.files,
             output.unread_markdown.files,
@@ -101,14 +101,14 @@ fn show_outside(output: &SearchOutput) {
         );
     }
     if !not_listed.is_empty() {
-        println!("Not listed · {}", not_listed.join(" · "));
+        outln!("Not listed · {}", not_listed.join(" · "));
     }
     if outside.results.is_empty() {
         return;
     }
-    println!("To search a file there as a doc, add it to docs in ply.toml.");
+    outln!("To search a file there as a doc, add it to docs in ply.toml.");
     for hit in &outside.results {
-        println!(
+        outln!(
             "\n{}:{}-{}  {}",
             display(&hit.path),
             hit.start_line,
@@ -117,12 +117,12 @@ fn show_outside(output: &SearchOutput) {
         );
         let status = (hit.status)
             .map(|status| format!(" · {}", status.label_with(hit.declared_status.as_deref())));
-        println!(
+        outln!(
             "  outside the doc roots{}",
             display(&status.unwrap_or_default())
         );
-        println!("  {}", ply_core::format_relevance(&hit.relevance));
-        println!("  {}", display(&hit.excerpt));
+        outln!("  {}", ply_core::format_relevance(&hit.relevance));
+        outln!("  {}", display(&hit.excerpt));
     }
 }
 
@@ -137,7 +137,7 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
     };
     let output = search(root, &query, args.path.as_deref(), args.change.as_deref())?;
     if args.json {
-        println!("{}", serde_json::to_string_pretty(&output)?);
+        outln!("{}", serde_json::to_string_pretty(&output)?);
     } else {
         let docs = if output.searched_docs == 1 {
             "doc"
@@ -149,7 +149,7 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
         } else {
             "sections"
         };
-        println!(
+        outln!(
             "Search {:?} · {} of {} matching {sections} shown · {} {docs} searched, {} unlinked to code",
             output.query, output.view.returned, output.view.matched, output.searched_docs, output.unlinked_docs
         );
@@ -162,14 +162,14 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
             } else {
                 hit.status.label_with(declared)
             };
-            println!(
+            outln!(
                 "\n{}:{}-{}  {}",
                 hit.path,
                 hit.start_line,
                 hit.end_line,
                 hit.heading.as_deref().unwrap_or("(lead)")
             );
-            println!(
+            outln!(
                 "  {} · {} · {:?} · {:?} · progress {}",
                 hit.kind.as_str(),
                 status,
@@ -177,12 +177,12 @@ pub(super) fn cmd_search(root: &Path, args: SearchCommand) -> Result<ExitCode> {
                 hit.evidence,
                 hit.progress
             );
-            println!("  {}", ply_core::format_relevance(&hit.relevance));
-            println!("  {}", hit.excerpt);
+            outln!("  {}", ply_core::format_relevance(&hit.relevance));
+            outln!("  {}", hit.excerpt);
         }
         let next = output.view.offset + output.view.returned;
         if next < output.view.matched {
-            println!("\nUse --offset {next} to read the next page.");
+            outln!("\nUse --offset {next} to read the next page.");
         }
     }
     Ok(ExitCode::SUCCESS)

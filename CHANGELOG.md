@@ -4,6 +4,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 
 ## Unreleased
 
+- **Long output into `head`**: a command no longer panics when the program that reads its output stops early, as in `ply symbols src | head`. The command finishes with its own exit code, so `ply check` still fails when it finds errors. If the output can't be written for another reason, such as a full disk, the command reports the error and exits with 1.
+
 ## 0.3.0 (2026-12-23)
 
 - Try Ply with `npx ply3`, or use `npm install -g ply3` to install the `ply` command. The npm package includes the native binaries and runs without install scripts.

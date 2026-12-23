@@ -18,7 +18,7 @@ pub fn cmd_render(root: &Path, check: bool) -> Result<ExitCode> {
 
     let regions: usize = render.docs.iter().map(|d| d.regions).sum();
     for err in &render.errors {
-        eprintln!("error: {err}");
+        errln!("error: {err}");
     }
     if check {
         let mut stale = 0;
@@ -28,7 +28,7 @@ pub fn cmd_render(root: &Path, check: bool) -> Result<ExitCode> {
                 Staleness::Missing => "has no generated region after it",
                 Staleness::Stale => "has a generated region that differs from `ply render`",
             };
-            eprintln!(
+            errln!(
                 "stale: {}:{}: the query {what}",
                 doc.path.display(),
                 region.line
@@ -36,13 +36,13 @@ pub fn cmd_render(root: &Path, check: bool) -> Result<ExitCode> {
         }
         let clean = render.is_clean();
         if clean {
-            println!(
+            outln!(
                 "ply render --check: {} region(s) in {} doc(s), all current",
                 regions,
                 render.docs.len()
             );
         } else {
-            println!(
+            outln!(
                 "ply render --check: {stale} stale region(s), {} error(s); run `ply render`",
                 render.errors.len()
             );
@@ -55,7 +55,7 @@ pub fn cmd_render(root: &Path, check: bool) -> Result<ExitCode> {
     }
 
     if !render.errors.is_empty() {
-        println!(
+        outln!(
             "ply render: {} error(s); no file was written",
             render.errors.len()
         );
@@ -63,9 +63,9 @@ pub fn cmd_render(root: &Path, check: bool) -> Result<ExitCode> {
     }
     let written = write_rendered(root, &render)?;
     for path in &written {
-        println!("wrote {}", path.display());
+        outln!("wrote {}", path.display());
     }
-    println!(
+    outln!(
         "ply render: {regions} region(s) in {} doc(s), {} rewritten",
         render.docs.len(),
         written.len()

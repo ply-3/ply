@@ -476,7 +476,7 @@
 {"bind":"spec/v0.3.x-section-level-context","anchor":"sym:KnowledgeGraph::compile_context","symbol":"ply_core::graph::KnowledgeGraph::compile_context","sig":"8f557c28ebd9b586","body":"9b7a7c0d4557833c","rules":"rust-1","src":"51215a788dd053f8"}
 {"bind":"spec/v0.3.x-section-level-context","anchor":"sym:KnowledgeGraph::select_change","symbol":"ply_core::graph::KnowledgeGraph::select_change","sig":"3061d395c2fb4178","body":"2cf673df46625bc2","rules":"rust-1","src":"4b1c143d1d86123c"}
 {"bind":"spec/v0.3.x-section-level-context","anchor":"sym:OmittedDoc","symbol":"ply_core::graph::OmittedDoc","sig":"fb18b0c7048e2c2e","body":"c6ff36758f2f02e1","rules":"rust-1","src":"a8ab902e053b5503"}
-{"bind":"spec/v0.3.x-section-level-context","anchor":"sym:cmd_context","symbol":"ply_cli::cmd_context","sig":"c6df32f3d274287d","body":"31cb866a987cef52","rules":"rust-1","src":"8bd515ed090aace7"}
+{"bind":"spec/v0.3.x-section-level-context","anchor":"sym:cmd_context","symbol":"ply_cli::cmd_context","sig":"c6df32f3d274287d","body":"b2d7d464d4c7619a","rules":"rust-1","src":"a365bf3bac6ffdac"}
 {"bind":"spec/v0.3.x-section-level-context","anchor":"sym:extract_doc_section","symbol":"ply_core::report::extract_doc_section","sig":"7c42581dc72a1938","body":"a186309a6b254445","rules":"rust-1","src":"8398275db21dc8d5"}
 {"bind":"spec/v0.3.x-section-level-context","anchor":"test:a_binding_proposal_that_governs_the_target_is_still_required","symbol":"ply_core::graph::tests::a_binding_proposal_that_governs_the_target_is_still_required","sig":"8532996cfa544eb5","body":"21cbc2c1fc50fc98","rules":"rust-1","src":"76cbb6c0d271e8ad"}
 {"bind":"spec/v0.3.x-section-level-context","anchor":"test:a_current_spec_ranks_ahead_of_a_proposal_with_more_anchors","symbol":"ply_core::graph::tests::a_current_spec_ranks_ahead_of_a_proposal_with_more_anchors","sig":"6a4cce16cfbb965a","body":"b08f9e799cd204b2","rules":"rust-1","src":"a58f1e51317cd127"}
@@ -600,7 +600,7 @@
 {"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:build_site","symbol":"ply_ui::site::build_site","sig":"55ba4005b630b21b","body":"f3a8c6b297acb533","rules":"rust-1","src":"e002cf37e384395e"}
 {"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:build_snapshot","symbol":"ply_ui::snapshot::build_snapshot","sig":"4d09d82e2a66e8cf","body":"69c5419d98095e0a","rules":"rust-1","src":"2e64acf648d4431e"}
 {"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:bundle_markdown","symbol":"ply_ui::context::Snapshot::bundle_markdown","sig":"061a1a7ae1a9a7cd","body":"2e7e059222187dfe","rules":"rust-1","src":"dbbfdf9714062786"}
-{"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:cmd_context","symbol":"ply_cli::cmd_context","sig":"c6df32f3d274287d","body":"31cb866a987cef52","rules":"rust-1","src":"8bd515ed090aace7"}
+{"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:cmd_context","symbol":"ply_cli::cmd_context","sig":"c6df32f3d274287d","body":"b2d7d464d4c7619a","rules":"rust-1","src":"a365bf3bac6ffdac"}
 {"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:diff_locks","symbol":"ply_core::lock::diff_locks","sig":"05c534a3d7566e47","body":"151dec3c7ceb3066","rules":"rust-1","src":"dbf1d06c744a1621"}
 {"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:parse_lock","symbol":"ply_core::lock::parse_lock","sig":"0bfd36590051af70","body":"300f92070426839b","rules":"rust-1","src":"84352de824a3b654"}
 {"bind":"spec/v0.4.x-docs-site-export","anchor":"sym:path_matches","symbol":"ply_ast::path_matches","sig":"64615ec0bee9cf09","body":"2da3367ceb1b9e7c","rules":"rust-1","src":"8a0fc811e7482b3a"}

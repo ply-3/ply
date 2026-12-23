@@ -57,7 +57,7 @@ impl Queries for Commands {
 pub fn cmd_mcp(root: &Path, manifest: bool) -> Result<ExitCode> {
     if manifest {
         let tools = ply_mcp::advertised_tools();
-        println!("{}", serde_json::to_string_pretty(&tools)?);
+        outln!("{}", serde_json::to_string_pretty(&tools)?);
         return Ok(ExitCode::SUCCESS);
     }
     // Standard output carries the protocol and nothing else. The queries

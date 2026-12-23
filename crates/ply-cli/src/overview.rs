@@ -9,7 +9,7 @@ use ply_core::unread::UnreadMarkdown;
 pub(super) fn cmd_overview(root: &Path, json: bool) -> Result<ExitCode> {
     let report = overview(root)?;
     if json {
-        println!("{}", serde_json::to_string_pretty(&report)?);
+        outln!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         show(&report);
     }
@@ -70,13 +70,13 @@ fn label(doc: &OverviewDoc) -> String {
 }
 
 fn show(r: &Overview) {
-    println!(
+    outln!(
         "Discovered  {} · {} searchable",
         count(r.discovered_docs),
         r.searchable_docs
     );
     if !r.doc_roots.is_empty() {
-        println!("  Doc roots · {}", display(&r.doc_roots.join(", ")));
+        outln!("  Doc roots · {}", display(&r.doc_roots.join(", ")));
     }
     if !r.by_kind.is_empty() {
         let kinds = r
@@ -84,63 +84,67 @@ fn show(r: &Overview) {
             .iter()
             .map(|(kind, n)| format!("{kind} {n}"))
             .collect::<Vec<_>>();
-        println!("  Searchable by kind · {}", kinds.join(" · "));
+        outln!("  Searchable by kind · {}", kinds.join(" · "));
     }
     if r.inactive_docs + r.excluded_docs > 0 {
-        println!(
+        outln!(
             "  Outside default search · {} inactive · {} excluded by kind",
-            r.inactive_docs, r.excluded_docs
+            r.inactive_docs,
+            r.excluded_docs
         );
     }
     if !r.unlisted_preset_roots.is_empty() {
-        println!(
+        outln!(
             "  Outside project.docs in ply.toml · {}",
             display(&r.unlisted_preset_roots.join(", "))
         );
     }
 
     if let Some(unread) = unread(&r.unread_markdown) {
-        println!("  Not read · {unread}");
-        println!("  To include one, add it to docs in ply.toml.");
+        outln!("  Not read · {unread}");
+        outln!("  To include one, add it to docs in ply.toml.");
     }
 
     if r.searchable_docs == 0 {
         if r.doc_roots.is_empty() {
-            println!("\nNo doc roots configured. Set project.docs in ply.toml.");
+            outln!("\nNo doc roots configured. Set project.docs in ply.toml.");
         } else {
-            println!("\nAdd a Markdown file under a doc root or edit project.docs in ply.toml.");
+            outln!("\nAdd a Markdown file under a doc root or edit project.docs in ply.toml.");
         }
         if r.inactive_docs > 0 {
-            println!("Use ply search --include-inactive with a topic to search the history.");
+            outln!("Use ply search --include-inactive with a topic to search the history.");
         }
-        println!("Use ply --help for commands.");
+        outln!("Use ply --help for commands.");
         return;
     }
 
-    println!(
+    outln!(
         "\nConnected   {} of {} · {} anchored · {} by mapping only",
-        r.connected_docs, r.searchable_docs, r.anchored_docs, r.mapped_only_docs
+        r.connected_docs,
+        r.searchable_docs,
+        r.anchored_docs,
+        r.mapped_only_docs
     );
     for doc in r.docs.iter().filter(|d| d.connected()).take(2) {
         if let Some(anchor) = &doc.anchor {
-            println!("  {} → {}", label(doc), display(anchor));
+            outln!("  {} → {}", label(doc), display(anchor));
         } else if let Some(mapping) = &doc.mapping {
-            println!("  {} → {} (mapping)", label(doc), display(mapping));
+            outln!("  {} → {} (mapping)", label(doc), display(mapping));
         }
     }
 
-    println!(
+    outln!(
         "\nMissing     {} without a code link",
         count(r.unlinked_docs)
     );
     for doc in r.docs.iter().filter(|d| !d.connected()).take(3) {
-        println!("  {}", label(doc));
+        outln!("  {}", label(doc));
     }
     if r.unlinked_docs > 3 {
-        println!("  … and {} more", r.unlinked_docs - 3);
+        outln!("  … and {} more", r.unlinked_docs - 3);
     }
     if r.unresolved_docs > 0 {
-        println!(
+        outln!(
             "  Unresolved references in {} · run ply check",
             count(r.unresolved_docs)
         );
@@ -150,20 +154,20 @@ fn show(r: &Overview) {
             .filter_map(|d| Some((d, d.unresolved.as_ref()?)))
             .take(2)
         {
-            println!("  {} → {}", label(doc), display(target));
+            outln!("  {} → {}", label(doc), display(target));
         }
     }
 
-    println!();
+    outln!();
     if let Some(query) = &r.suggested_query {
-        println!("Try  ply search \"{query}\" --limit 1");
+        outln!("Try  ply search \"{query}\" --limit 1");
     } else {
-        println!("Use ply search with a topic from your docs.");
+        outln!("Use ply search with a topic from your docs.");
     }
     if r.unlinked_docs > 0 {
-        println!("Unlinked docs are searchable. Add a mapping in .ply/links.toml for context,\nor use ply symbols to find an anchor for drift checks.");
+        outln!("Unlinked docs are searchable. Add a mapping in .ply/links.toml for context,\nor use ply symbols to find an anchor for drift checks.");
     } else if r.unresolved_docs == 0 {
-        println!("Run ply check to verify anchors and review drift.");
+        outln!("Run ply check to verify anchors and review drift.");
     }
-    println!("Use ply overview --json for the full list or ply --help for commands.");
+    outln!("Use ply overview --json for the full list or ply --help for commands.");
 }
