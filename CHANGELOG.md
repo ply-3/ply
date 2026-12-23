@@ -4,6 +4,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 
 ## Unreleased
 
+- **Output piped to `head`**: when the program that reads the output of `ply` stops early, as in `ply symbols | head`, `ply` no longer panics with exit code 101. The command finishes with the exit code that it has without the pipe, so `ply check` still exits with 1 when it finds an error. A failed write to a full disk is still a failure.
+
 ## 0.3.0 (2026-12-23)
 
 - Try Ply with `npx ply3`, or use `npm install -g ply3` to install the `ply` command. The npm package includes the native binaries and runs without install scripts.

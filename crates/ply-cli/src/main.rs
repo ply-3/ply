@@ -1,8 +1,17 @@
-#![expect(
-    clippy::print_stdout,
-    clippy::print_stderr,
-    reason = "the CLI writes results and diagnostics to the terminal"
+// Unit tests keep the standard macros, whose output the test harness captures.
+#![cfg_attr(
+    test,
+    expect(
+        clippy::print_stdout,
+        clippy::print_stderr,
+        reason = "the CLI writes results and diagnostics to the terminal"
+    )
 )]
+
+// First, so that its macros replace the standard ones in the whole crate.
+#[cfg(not(test))]
+#[macro_use]
+mod print;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::env;
