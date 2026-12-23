@@ -690,6 +690,33 @@ mod search {
         assert_eq!(all["outside_matches"]["files"], 3 + retired.len());
     }
 
+    /// A reader who asks for retired files must still be able to tell them from
+    /// the live ones, however a file says that it's retired.
+    #[test]
+    fn a_retired_file_from_outside_is_marked_and_comes_after_the_live_ones() {
+        let repo = Repo::new("outside-marked");
+        repo.write("a.md", "---\nsuperseded_by: docs/new\n---\n# Retry\n");
+        repo.write(
+            "b.md",
+            "---\nstatus: rejected\nsuperseded_by: docs/new\n---\n# Retry\n",
+        );
+        repo.write("z.md", "# Retry\n");
+        let args = ["retry", "--include-inactive"];
+        let out = repo.search(&args);
+        let results = out["outside_matches"]["results"].as_array().unwrap();
+        let found: Vec<_> = (results.iter())
+            .map(|r| (r["path"].as_str().unwrap(), r["status"].as_str()))
+            .collect();
+        let expected = [
+            ("z.md", None),
+            ("a.md", Some("superseded")),
+            ("b.md", Some("rejected")),
+        ];
+        assert_eq!(found, expected);
+        let text = repo.text(&args);
+        assert!(text.contains("· superseded, not in force"), "{text}");
+    }
+
     /// "No match" is what makes an agent conclude that no doc exists, so Ply
     /// says it only when it searched every file and none matched.
     #[test]
