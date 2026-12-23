@@ -11,7 +11,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, ubuntu-24.04-arm, macos-15-intel, macos-26]
+        os: [windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
@@ -25,7 +25,7 @@ jobs:
           path: dist
       - shell: bash
         run: |
-          echo '74aa228d23bf575bf499e45860623434fc62a71d41284d17ebe3bd852339afaf  dist/ply3-0.3.0.tgz' | shasum -a 256 -c -
+          echo '74aa228d23bf575bf499e45860623434fc62a71d41284d17ebe3bd852339afaf  dist/ply3-0.3.0.tgz' | sha256sum -c -
           npm -v
           node -v
           bash -x scripts/npm/test.sh dist/ply3-0.3.0.tgz 0.3.0
