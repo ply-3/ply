@@ -717,6 +717,40 @@ mod search {
         assert!(text.contains("· superseded, not in force"), "{text}");
     }
 
+    /// One field that isn't YAML must not change what the others say: a comment
+    /// can't bring a retired file back, and an empty field can't retire one.
+    #[test]
+    fn a_field_means_the_same_beside_one_that_is_not_yaml() {
+        let repo = Repo::new("outside-same");
+        let fields = [
+            ("status: superseded # by docs/new", "inactive"),
+            ("status: \"rejected\" # in May", "inactive"),
+            ("status: # see below\n  superseded", "inactive"),
+            ("status: superseded: 2026-01-02", "inactive"),
+            ("superseded_by: docs/new # in May", "inactive"),
+            ("superseded_by: [docs/new]", "inactive"),
+            ("superseded_by: null", "files"),
+            ("superseded_by: ~", "files"),
+            ("superseded_by: []", "files"),
+            ("superseded_by: # the doc that replaces this one", "files"),
+            ("superseded_by: \"\" # none", "files"),
+            ("status: active # since May", "files"),
+            ("kind: scratch # for now", "excluded"),
+        ];
+        for (field, count) in fields {
+            // The first is YAML that Ply doesn't read, and the second isn't YAML.
+            for other in ["tags: api, db", "title: a: b"] {
+                repo.write("x.md", &format!("---\n{other}\n{field}\n---\n# Retry\n"));
+                let out = repo.search(&["retry"])["outside_matches"].take();
+                for name in ["files", "inactive", "excluded"] {
+                    let expected = u64::from(name == count);
+                    assert_eq!(out[name], expected, "{name}: {other}, {field}");
+                }
+                assert!(out["results"][0].get("status").is_none(), "{field}");
+            }
+        }
+    }
+
     /// "No match" is what makes an agent conclude that no doc exists, so Ply
     /// says it only when it searched every file and none matched.
     #[test]
