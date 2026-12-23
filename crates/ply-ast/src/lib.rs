@@ -1877,8 +1877,8 @@ mod tests {
     }
 
     /// Test crates such as rstest have an attribute that takes the place of
-    /// `#[test]`. If the index missed one, a doc couldn't cite a test that
-    /// `cargo test` runs, and its evidence would look weaker than it is.
+    /// `#[test]`. If the index missed one, a doc couldn't cite that test, and
+    /// its evidence would look weaker than it is.
     #[test]
     fn attributes_that_replace_the_test_attribute_mark_tests() {
         for attributes in [
@@ -1893,6 +1893,7 @@ mod tests {
             "#[proptest]",
             "#[property_test]",
             "#[gtest]",
+            "#[wasm_bindgen_test]",
         ] {
             let idx = index(&format!("{attributes}\nfn charges_once(a: u8) {{}}\n"));
             assert!(

@@ -299,10 +299,11 @@ fn outer_attributes<'t>(preceding: &[Node<'t>]) -> Vec<Node<'t>> {
     attributes
 }
 
-/// The attributes, by the last segment of their path, that make `cargo test`
-/// run a function with no other attribute on it. `test` covers `#[test]` and
+/// The attributes, by the last segment of their path, that make a function a
+/// test with no other attribute on it. `test` covers `#[test]` and
 /// `#[tokio::test]`. The rest take its place: rstest, test-case, quickcheck,
-/// test-strategy, proptest, and googletest.
+/// test-strategy, proptest, googletest, and wasm-bindgen-test, whose tests
+/// run only on a WebAssembly target.
 const TEST_ATTRIBUTES: &[&str] = &[
     "test",
     "rstest",
@@ -312,6 +313,7 @@ const TEST_ATTRIBUTES: &[&str] = &[
     "proptest",
     "property_test",
     "gtest",
+    "wasm_bindgen_test",
 ];
 
 /// True when an item's attributes make it a test. A function under
