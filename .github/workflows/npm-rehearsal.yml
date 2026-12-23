@@ -1,7 +1,7 @@
 name: Test installer against the previous release rehearsal
 on:
   pull_request:
-    paths: ['.github/workflows/npm-rehearsal.yml', 'scripts/npm/test.sh']
+    paths: ['.github/workflows/npm-rehearsal.yml', 'scripts/npm/test.sh', 'scripts/action/check-release-binary.sh']
 permissions:
   actions: read
   contents: read
@@ -29,3 +29,9 @@ jobs:
           npm -v
           node -v
           bash -x scripts/npm/test.sh dist/ply3-0.3.0.tgz 0.3.0
+      - shell: pwsh
+        run: |
+          tar -xf dist/ply3-0.3.0.tgz package/native/win32-x64/ply.exe
+          ./package/native/win32-x64/ply.exe check --strict
+      - shell: bash
+        run: bash scripts/action/check-release-binary.sh "$PWD/package/native/win32-x64/ply.exe" v0.3.0
