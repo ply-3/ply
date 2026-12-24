@@ -2152,3 +2152,6 @@ end
         assert_ne!(base.1, gutted.1);
     }
 }
+
+#[cfg(test)]
+mod stability;
