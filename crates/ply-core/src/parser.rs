@@ -117,7 +117,18 @@ fn says_something(value: &Value) -> bool {
 /// that continue it.
 fn value_from_lines(yaml: &str, key: &str) -> Option<Value> {
     const QUOTES: [char; 2] = ['"', '\''];
-    let mut lines = yaml.lines().skip_while(|line| {
+    // A whole mapping can be indented. Strip only its common margin so a
+    // nested status or example cannot retire the file. Blank lines and
+    // comments neither set the margin nor end a replacement list.
+    let content = yaml.lines().filter(|line| {
+        let text = line.trim_start();
+        !text.is_empty() && !text.starts_with('#')
+    });
+    let margin = content
+        .clone()
+        .map(|line| line.len() - line.trim_start_matches([' ', '\t']).len())
+        .min()?;
+    let mut lines = content.map(|line| &line[margin..]).skip_while(|line| {
         !(line.split_once(':')).is_some_and(|(name, _)| {
             name.trim_end().trim_start_matches('{').trim_matches(QUOTES) == key
         })
