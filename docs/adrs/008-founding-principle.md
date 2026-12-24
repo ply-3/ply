@@ -25,6 +25,16 @@ Apply the founding principle to every product, design and engineering decision. 
 
 **If customers could take all their work elsewhere today at no cost, what would make them choose to stay?**
 
+## How we document decisions
+
+**Generate what can be reconstructed. Preserve what would otherwise be lost.**
+
+Documentation as the durable record of organizational intent will become increasingly important.
+
+Record the requirement, who depends on it, why the team chose this approach and when to reconsider it. Link to the original decision and the checks that protect it. Keep the reason separate from the implementation so the team can change one without losing the other.
+
+For example, [ADR-003](003-drift-severity-by-authority.md) explains why a binding rule still warns when its implementation changes. Ply can verify that a cited test exists without running it. A reviewer needs that distinction before deciding whether to relax the warning.
+
 ## What to look for in a change
 
 1. **Can someone get a useful result on their own?** Start with the files they already have. Keep setup proportional to the task. For example, `ply` finds a searchable spec and suggests a query without changing the checkout. See [[test:first_run_finds_unlinked_specs_without_writing_or_requiring_init]].
