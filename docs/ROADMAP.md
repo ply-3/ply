@@ -88,7 +88,7 @@ The table is in build order: 5, the links of 6a, 7, and the search of 6a. On 202
 The following close-out work has no technical gate and can land alongside Stage 2:
 
 - **Trial of the page for an existing repository ([v0.3.x](./specs/v0.3.x-existing-repository-baseline.md) Step 1)**: three repositories outside Ply's control follow [the page](./guides/existing-repository.md) with their own coding agent, and their maintainers review the result. The page is written. It's also a way to find the external repositories of Deliverable 8. On 2026-12-23, the owner moved this step ahead of outside demand. The rest of the spec stays proposed.
-- **Measurements you can rerun**: commit the scripts behind each adapter's measured-stability table so each published percentage can be reproduced from the repository. Ruby's RuboCop rerun is in `eval/ruby/` (`prepare.py` and `measure.py`, documented in [v0.2.x](./specs/v0.2.x-languages.md)); the other adapters remain.
+- **Measurements you can rerun**: commit the scripts behind each adapter's measured-stability table so each published percentage can be reproduced from the repository. Ruby's RuboCop rerun is in `eval/ruby/` (`prepare.py` and `measure.py`, documented in [v0.2.x](./specs/v0.2.x-languages.md)); the other adapters remain. Added the `proto_stability` example, which reproduces both Proto clang-format rows and the negative control offline (steps in [v0.2.x](./specs/v0.2.x-languages.md#proto)); the remaining adapters still need their scripts.
 
 ## Later
 
