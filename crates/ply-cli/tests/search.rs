@@ -751,6 +751,46 @@ mod search {
         }
     }
 
+    // When an unrelated field is malformed, only a top-level replacement
+    // retires this note. A nested example describes a different document.
+    #[test]
+    fn retirement_follows_the_outer_fields_even_when_indented() {
+        let repo = Repo::new("outside-indent");
+        for (fields, retired) in [
+            ("  title: a: b\n  superseded_by: docs/new", true),
+            (
+                "# Header\n  title: a: b\n  superseded_by:\n  status: active",
+                false,
+            ),
+            ("title: a: b\nexample:\n  superseded_by: docs/new", false),
+            (
+                "  title: a: b\n  example:\n    superseded_by: docs/new",
+                false,
+            ),
+        ] {
+            repo.write("x.md", &format!("---\n{fields}\n---\n# Retry\n"));
+            let out = repo.search(&["retry"])["outside_matches"].take();
+            assert_eq!(out["inactive"], u64::from(retired), "{fields}");
+            assert_eq!(out["files"], u64::from(!retired), "{fields}");
+        }
+    }
+
+    #[test]
+    fn a_blank_line_before_the_replacement_list_does_not_revive_a_note() {
+        let repo = Repo::new("outside-replacement-list");
+        for list in ["\n  - docs/new", "\n# New notes\n- docs/new"] {
+            repo.write(
+                "x.md",
+                &format!("---\ntitle: a: b\nsuperseded_by:\n{list}\n---\n# Retry\n"),
+            );
+            let out = repo.search(&["retry"])["outside_matches"].take();
+            assert_eq!(out["inactive"], 1, "{list}");
+            assert_eq!(out["files"], 0, "{list}");
+            let all = repo.search(&["retry", "--include-inactive"]);
+            assert_eq!(all["outside_matches"]["results"][0]["status"], "superseded");
+        }
+    }
+
     /// "No match" is what makes an agent conclude that no doc exists, so Ply
     /// says it only when it searched every file and none matched.
     #[test]
