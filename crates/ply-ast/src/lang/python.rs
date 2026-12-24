@@ -82,7 +82,7 @@ impl Language for Python {
     }
 
     fn hash_rules(&self) -> u32 {
-        1
+        2
     }
 
     fn extensions(&self) -> &'static [&'static str] {
@@ -446,7 +446,13 @@ fn rewrite(e: &mut Emitter<'_, '_>, node: Node<'_>, field: Option<&str>) -> bool
     if e.is_flat()
         && !matches!(
             node.kind(),
-            "string" | "concatenated_string" | "integer" | "float" | "format_specifier"
+            "string"
+                | "concatenated_string"
+                | "integer"
+                | "float"
+                | "format_specifier"
+                | "interpolation"
+                | "format_expression"
         )
     {
         return false;
@@ -605,6 +611,15 @@ fn rewrite(e: &mut Emitter<'_, '_>, node: Node<'_>, field: Option<&str>) -> bool
             e.open(node.kind());
             unparenthesized(e, node);
             e.close();
+            true
+        }
+        // A bare '=' belongs to the interpolation itself. An equality test
+        // or a keyword argument inside its expression is ordinary code.
+        "interpolation" | "format_expression" if has_child(node, "=") => {
+            mark_field(e, field);
+            let mut label = debug_label(e, node);
+            flush_text(e, &mut label);
+            e.plain(node);
             true
         }
         // The literal text of a format specifier, such as `>10` in `{x:>10}`,
@@ -905,6 +920,39 @@ fn string(e: &mut Emitter<'_, '_>, node: Node<'_>) {
     }
     flush_text(e, &mut text);
     e.close();
+}
+
+/// Python prints everything after the opening brace up to the conversion,
+/// format specifier or closing brace, including spaces after the debug '='.
+/// Keep the spelling of the expression, but leave out comments as Python does.
+fn debug_label(e: &mut Emitter<'_, '_>, node: Node<'_>) -> String {
+    fn append(e: &mut Emitter<'_, '_>, part: Node<'_>, text: &mut String) {
+        if part.kind() == "comment" {
+            return;
+        }
+        if part.child_count() != 0 && e.text(part).contains('#') {
+            gaps(e, part, text, append);
+        } else {
+            text.push_str(e.text(part));
+        }
+    }
+
+    let mut label = String::new();
+    let mut end = None;
+    gaps(e, node, &mut label, |e, part, text| {
+        if end.is_some() {
+            return;
+        }
+        match part.kind() {
+            "{" => {}
+            "type_conversion" | "format_specifier" | "}" => end = Some(text.len()),
+            _ => append(e, part, text),
+        }
+    });
+    if let Some(end) = end {
+        label.truncate(end);
+    }
+    label.replace("\r\n", "\n")
 }
 
 /// The quotes that open and close one string part: `'`, `"`, `'''`, or `"""`.
@@ -1263,6 +1311,40 @@ LIMIT = \
         // `{{` is `{` only in an f-string.
         assert_eq!(body(r#"f"{{a}}""#), body(r#""{a}""#));
         assert_ne!(body(r#""{{a}}""#), body(r#""{a}""#));
+    }
+
+    /// Python prints the spelling of a debug expression. At x = 7 the
+    /// labels in f"{x=}" and f"{x =}" produce "x=7" and "x =7".
+    #[test]
+    fn python_debug_strings_preserve_the_printed_label() {
+        let body = |expr: &str| hashes(&format!("def label(x):\n    return {expr}\n"), "label").1;
+        for (left, right) in [
+            (r#"f"{x=}""#, r#"f"{x =}""#),
+            (r#"f"{x=}""#, r#"f"{ x=}""#),
+            (r#"f"{x=}""#, r#"f"{x= }""#),
+            (r#"f"{x=!r}""#, r#"f"{x= !r}""#),
+            (r#"f"{x=:>8}""#, r#"f"{x= :>8}""#),
+            (r#"f"{x=}""#, r#"f"{(x)=}""#),
+            (r#"f"{'a'=}""#, r#"f"{'a' =}""#),
+            (r#"f"{x:{x=}}""#, r#"f"{x:{ x=}}""#),
+        ] {
+            assert_ne!(body(left), body(right), "{left} and {right}");
+        }
+    }
+
+    #[test]
+    fn python_debug_labels_leave_unprinted_formatting_alone() {
+        let body = |expr: &str| hashes(&format!("def label(x):\n    return {expr}\n"), "label").1;
+        for (left, right) in [
+            (r#"f"{x}""#, r#"f"{ x }""#),
+            (r#"f"{x=}""#, "f'{x=}'"),
+            (r#"f"{x==1}""#, r#"f"{x == 1}""#),
+            (r#"f"{g(x=1)}""#, r#"f"{g(x = 1)}""#),
+            (r#"f"{x=:{x}}""#, r#"f"{x=:{ x }}""#),
+            ("f\"\"\"{(x # old\n)=}\"\"\"", "f\"\"\"{(x # new\n)=}\"\"\""),
+        ] {
+            assert_eq!(body(left), body(right), "{left} and {right}");
+        }
     }
 
     /// A docstring documents the code, as a comment does. A string anywhere

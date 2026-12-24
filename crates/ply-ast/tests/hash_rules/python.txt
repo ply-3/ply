@@ -52,3 +52,7 @@ def test_pay():
 class TestInvoice:
     def test_total(self):
         assert True
+
+
+def receipt(amount):
+    return f"{amount = :,.2f}"
