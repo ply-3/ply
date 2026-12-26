@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -63,7 +64,7 @@ def main():
         rows = list(csv.DictReader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
     corpora = [name for name in PINS if getattr(args, name)]
     found = {}
-    with tempfile.TemporaryDirectory() as tmp:
+    with tempfile.TemporaryDirectory() as tmp, ThreadPoolExecutor(4) as pool:
         for name in corpora:
             root = Path(tmp) / name
             checkout(name, getattr(args, name).resolve(), root)
@@ -73,10 +74,13 @@ def main():
                 if text[line - 1] != row["heading"]:
                     raise SystemExit(f"answer moved: {path}:{line}")
                 for form in FORMS:
-                    ranks = [rank(b, root, row[form], path, line) for b in binaries]
-                    found.setdefault((name, form), []).append(ranks)
-                    if args.ranks:
-                        print(name, form, *(r or "-" for r in ranks), row[form], sep="\t")
+                    ranks = [pool.submit(rank, b, root, row[form], path, line) for b in binaries]
+                    found.setdefault((name, form), []).append((row[form], ranks))
+        for (name, form), group in found.items():
+            for i, (query, ranks) in enumerate(group):
+                group[i] = [r.result() for r in ranks]
+                if args.ranks:
+                    print(name, form, *(r or "-" for r in group[i]), query, sep="\t")
     print("corpus", "form", "queries", "binary", *(f"top {d}" for d in DEPTHS), sep="\t")
     for form in FORMS:
         groups = [(name, found[name, form]) for name in corpora]

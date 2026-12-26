@@ -98,6 +98,59 @@ mod search {
         assert_eq!(past["view"]["returned"], 0);
     }
 
+    fn paths(out: &Value) -> Vec<&str> {
+        let hits = out["results"].as_array().unwrap();
+        hits.iter().map(|h| h["path"].as_str().unwrap()).collect()
+    }
+
+    /// People and agents ask whole questions. Most of the words in one are in
+    /// most sections, so holding many of them says little. The section with
+    /// the name that they ask about must not end up below those.
+    #[test]
+    fn a_rare_word_outranks_several_common_ones() {
+        let repo = Repo::new("rarity");
+        for name in ["a", "b", "c", "d"] {
+            let text = "# Setup\n\nHow do I get the server to run without an error?\n";
+            repo.write(&format!("docs/{name}.md"), text);
+        }
+        repo.write("docs/z.md", "The TokenBucket type limits retries.\n");
+        let out = repo.search(&["how do I get the size of a TokenBucket without an error"]);
+        let words = |hit: &Value| {
+            let detail = hit["relevance"][0]["detail"].as_str().unwrap();
+            detail.split(' ').count()
+        };
+        let hits = &out["results"];
+        assert_eq!(paths(&out)[0], "docs/z.md");
+        assert!(words(&hits[0]) < words(&hits[1]), "{out}");
+    }
+
+    /// A heading says what its section is about, so a word there outweighs a
+    /// word as rare in the text of another section, even beside a common one.
+    #[test]
+    fn a_word_in_a_heading_counts_twice() {
+        let repo = Repo::new("heading");
+        for name in ["b", "c", "d", "e"] {
+            repo.write(&format!("docs/{name}.md"), "How it works.\n");
+        }
+        repo.write("docs/a.md", "How to send an invoice.\n");
+        repo.write("docs/z.md", "# Retry\n\nThree in a day.\n");
+        let out = repo.search(&["how retry invoice"]);
+        assert_eq!(paths(&out)[..2], ["docs/z.md", "docs/a.md"]);
+    }
+
+    /// Someone who types two words wants both of them, however common one is.
+    #[test]
+    fn a_section_with_every_word_beats_a_rare_word_in_a_heading() {
+        let repo = Repo::new("every-word");
+        for name in ["b", "c", "d", "e"] {
+            repo.write(&format!("docs/{name}.md"), "A limit.\n");
+        }
+        repo.write("docs/a.md", "# Retry\n\nThree in a day.\n");
+        repo.write("docs/z.md", "Each retry has a limit.\n");
+        let out = repo.search(&["retry limit"]);
+        assert_eq!(paths(&out)[..2], ["docs/z.md", "docs/a.md"]);
+    }
+
     #[test]
     fn a_section_points_to_the_file_lines_even_with_yaml_fences_and_nested_headings() {
         let repo = Repo::new("lines");

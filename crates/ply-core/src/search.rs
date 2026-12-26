@@ -2,7 +2,7 @@
 //! to read a passage. It never creates a link or upgrades evidence.
 
 use std::cmp::Reverse;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -194,15 +194,16 @@ struct Source<'a> {
 
 struct Ranked<'a> {
     source: Rc<Source<'a>>,
-    section: Section,
+    section: Section<'a>,
+    /// See [`Rarity::score`].
+    score: (bool, u64),
 }
 
 impl Ranked<'_> {
     fn key(&self) -> impl Ord + '_ {
         (
             self.source.place,
-            Reverse(self.section.matched),
-            Reverse(self.section.in_heading),
+            Reverse(self.score),
             &self.source.doc.path,
             self.section.start,
         )
@@ -214,7 +215,7 @@ impl Ranked<'_> {
         let mut relevance = source.relevance.clone();
         relevance.push(Relevance {
             origin: RelevanceOrigin::Search,
-            detail: self.section.terms,
+            detail: self.section.terms.join(" "),
         });
         SearchHit {
             doc_id: doc.id.clone(),
@@ -236,9 +237,55 @@ impl Ranked<'_> {
     }
 }
 
+/// How many of the searched sections hold each term of the query.
+///
+/// A question holds words such as "the" and "how" that most sections hold too.
+/// If each word counts the same, a long section that holds only those ranks
+/// ahead of the one that answers the question.
+#[derive(Default)]
+struct Rarity<'t> {
+    sections: usize,
+    holding: BTreeMap<&'t str, usize>,
+}
+
+impl<'t> Rarity<'t> {
+    fn count(&mut self, section: &Section<'t>) {
+        for term in &section.terms {
+            *self.holding.entry(term).or_default() += 1;
+        }
+    }
+
+    /// The natural logarithm of the number of sections divided by the number
+    /// that hold the term. It's in whole thousandths, so that a sum doesn't
+    /// depend on how a platform rounds. A term that every section holds still
+    /// counts for something.
+    fn weight(&self, term: &str) -> u64 {
+        self.holding.get(term).map_or(0, |&holding| {
+            let ratio = self.sections as f64 / holding as f64;
+            1 + (ratio.ln() * 1000.0).round() as u64
+        })
+    }
+
+    /// Where a section goes in its lifecycle group: whether it holds every
+    /// term, and then the weight of the terms that it holds. A term counts
+    /// twice if it's in the heading.
+    fn score(&self, section: &Section, terms: usize) -> (bool, u64) {
+        let held = section.terms.iter().chain(&section.in_heading);
+        let weight = held.map(|term| self.weight(term)).sum();
+        (section.terms.len() == terms, weight)
+    }
+}
+
+/// Emits the sections that match, and returns how many sections there are.
+///
 /// A heading owns the text up to the next heading at any level. A nested
 /// requirement therefore matches once, without also returning every parent.
-fn sections(doc: &Document, terms: &BTreeSet<String>, mut emit: impl FnMut(Section)) {
+fn sections<'t>(
+    doc: &Document,
+    terms: &'t BTreeSet<String>,
+    mut emit: impl FnMut(Section<'t>),
+) -> usize {
+    let mut count = 0;
     let outline = DocOutline::of(&doc.body, doc.body_line_offset);
     let lines: Vec<_> = doc.body.lines().collect();
     let mut headings = outline.headings.into_iter().peekable();
@@ -246,8 +293,9 @@ fn sections(doc: &Document, terms: &BTreeSet<String>, mut emit: impl FnMut(Secti
     while start <= outline.last_line {
         let heading = headings.next_if(|h| h.line == start).map(|h| h.text);
         let end = headings.peek().map_or(outline.last_line, |h| h.line - 1);
+        count += 1;
         let mut found = BTreeSet::new();
-        let mut in_heading = 0;
+        let mut in_heading = Vec::new();
         let mut sample = None;
         let mut most = 0;
         let section = &lines[start - outline.first_line..=end - outline.first_line];
@@ -262,7 +310,7 @@ fn sections(doc: &Document, terms: &BTreeSet<String>, mut emit: impl FnMut(Secti
             });
             found.extend(line_terms.iter().copied());
             if i == 0 && heading.is_some() {
-                in_heading = found.len();
+                in_heading = found.iter().copied().collect();
             } else if let Some(offset) = first.filter(|_| line_terms.len() > most) {
                 most = line_terms.len();
                 sample = Some(excerpt(line, offset));
@@ -288,23 +336,24 @@ fn sections(doc: &Document, terms: &BTreeSet<String>, mut emit: impl FnMut(Secti
                 start,
                 end,
                 excerpt,
-                matched: found.len(),
-                terms: found.into_iter().collect::<Vec<_>>().join(" "),
+                terms: found.into_iter().collect(),
                 in_heading,
             });
         }
         start = end + 1;
     }
+    count
 }
 
-struct Section {
+struct Section<'t> {
     heading: Option<String>,
     start: usize,
     end: usize,
     excerpt: String,
-    matched: usize,
-    terms: String,
-    in_heading: usize,
+    /// The terms that the section holds, in order.
+    terms: Vec<&'t str>,
+    /// The ones that its heading holds.
+    in_heading: Vec<&'t str>,
 }
 
 /// Search and the overview can both skip indexing code for prose-only
@@ -423,10 +472,11 @@ impl Search {
         let Some(doc) = parse_outside(path, &raw, rules) else {
             return Outside::NotSearched;
         };
-        let rank = |s: &Section| (Reverse(s.matched), Reverse(s.in_heading));
+        let rank = |s: &Section| (Reverse(s.terms.len()), Reverse(s.in_heading.len()));
         let mut best: Option<Section> = None;
         sections(&doc, terms, |section| {
-            if section.matched >= need && best.as_ref().is_none_or(|b| rank(&section) < rank(b)) {
+            if section.terms.len() >= need && best.as_ref().is_none_or(|b| rank(&section) < rank(b))
+            {
                 best = Some(section);
             }
         });
@@ -458,7 +508,7 @@ impl Search {
             declared_status: doc.declared_status.filter(|_| status.is_some()),
             relevance: vec![Relevance {
                 origin: RelevanceOrigin::Search,
-                detail: section.terms,
+                detail: section.terms.join(" "),
             }],
         };
         Outside::Match(place, Box::new(hit))
@@ -500,6 +550,7 @@ impl Search {
         let mut searched_docs = 0;
         let mut unlinked_docs = 0;
         let mut ranked = Vec::new();
+        let mut rarity = Rarity::default();
         for doc in graph.docs.values() {
             let retired = inactive.contains(doc.id.as_str());
             if (retired && !self.include_inactive)
@@ -553,16 +604,22 @@ impl Search {
                 evidence,
                 relevance,
             });
-            sections(doc, &terms, |section| {
+            let count = sections(doc, &terms, |section| {
+                rarity.count(&section);
                 ranked.push(Ranked {
                     source: Rc::clone(&source),
                     section,
+                    score: (false, 0),
                 });
             });
+            rarity.sections += count;
+        }
+        for hit in &mut ranked {
+            hit.score = rarity.score(&hit.section, terms.len());
         }
         ranked.sort_unstable_by(|a, b| a.key().cmp(&b.key()));
         let matched = ranked.len();
-        let best = (ranked.iter().map(|r| r.section.matched).max()).unwrap_or_default();
+        let best = (ranked.iter().map(|r| r.section.terms.len()).max()).unwrap_or_default();
         let unread = unread_files(root, &graph);
         let results: Vec<_> = ranked
             .into_iter()
