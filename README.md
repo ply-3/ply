@@ -276,7 +276,7 @@ ply search "session timeout" --change openspec/changes/add-mfa
 ply search "session timeout" --for src/auth --authority binding
 ```
 
-Search ignores case and splits identifiers into words. Current docs come first unless you select a change. Within each group, sections matching more words rank higher, with extra weight for headings. Partial matches are included. The first page shows up to ten sections. Use `--limit` and `--offset` to read further.
+Search ignores case and splits identifiers into words. Current docs come first unless you select a change. Within each group, sections that match every word come first. For the others, a word counts for more if fewer sections hold it, and it counts twice in a heading, so you can search with a few words or a full question. Partial matches are included. The first page shows up to ten sections. Use `--limit` and `--offset` to read further.
 
 Repeat `--kind` or `--authority` to include multiple values. Use `--for` only when you want docs linked to an existing file or folder. Search respects the agent's kind exclusions and skips inactive docs unless you pass `--include-inactive`. A hit creates no link and makes no claim about implementation progress.
 
