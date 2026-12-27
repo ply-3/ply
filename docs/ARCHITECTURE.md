@@ -231,7 +231,7 @@ ply ui                        # serves the read-only graph, spec board, and drif
 
 You wire agents into Ply in **two ways**:
 
-1. **MCP Server (`ply mcp`)**: Configure the agent's MCP client to start `ply mcp` in the repository root. The server is read-only and speaks MCP over stdio. It offers four tools, which `ply mcp --manifest` prints, and each answer comes from the function behind the command of the same name ([spec](./specs/v0.3-first-run-and-review-loop.md)):
+1. **MCP Server (`ply mcp`)**: Configure the agent's MCP client to start `ply mcp` in the repository root. The server is read-only and speaks MCP over stdio. It offers four tools, which `ply mcp --manifest` prints, and each answer comes from the function behind the command of the same name ([spec](./specs/v0.3-mcp-server.md)):
    - `ply_context(paths, token_budget, change, exclude_doc_hashes, format, root)`: Returns the bundle that `ply context` prints: binding invariants, active contracts, relevant specs, and active ADRs, ranked and inside the token budget.
    - `ply_check(strict, collapsed, min_severity, limit, offset, root)`: Verifies anchors and drift before the agent opens a PR or declares done.
    - `ply_diff(base, fail_on, include_evidence, min_severity, limit, offset, root)`: Compares repository drift, weakened `ply.toml` settings, and lock acknowledgments against a git base ref.
@@ -374,7 +374,7 @@ A map of every service, its contracts, and its drift needs the state of many rep
 
 ## 7. Adoption Roadmap (Incremental, Zero Big-Bang)
 
-Run `ply` to see the repository overview and try a search without setup. The overview counts links that resolve today. Drift checks still require anchors and a baseline. The [v0.3 measurements](./specs/v0.3-first-run-and-review-loop.md) found too few true findings to infer drift from prose alone.
+Run `ply` to see the repository overview and try a search without setup. The overview counts links that resolve today. Drift checks still require anchors and a baseline. The [v0.3 measurements](./specs/v0.3-scan-measurements.md) found too few true findings to infer drift from prose alone.
 
 | Phase | Effort | What you get |
 | :--- | :--- | :--- |
