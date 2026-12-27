@@ -42,11 +42,12 @@ for (const [, hash] of docs.matchAll(/href="\.\.\/(#[^"]+)"/g)) {
 assert.match(docs, /<a href="\.\/" aria-current="page">Docs<\/a>/);
 assert.match(docs, /href="\.\.\/#legal"/);
 assert.match(docs, /src="site-data\.js"/);
-// Ply writes the state of a reference as a class. The docs site must style the
-// names that Ply writes, or a changed reference looks like a clean one.
+// Ply names the state of each reference, in the text and in the list beside it.
+// The docs site must style those names, or a changed reference looks clean.
 const state = read('crates/ply-ui/src/snapshot.rs').match(/impl State \{[\s\S]*?\n\}/)[0];
-const written = [...state.matchAll(/=> "([a-z]+)"/g)].map(match => match[1]);
-const styled = [...read('web/docs/site.css').matchAll(/\.ref\.anchor-([a-z]+)/g)].map(match => match[1]);
-for (const name of ['warning', 'error']) assert.ok(styled.includes(name), 'no style for anchor-' + name);
-for (const name of styled) assert.ok(written.includes(name), 'Ply never writes anchor-' + name);
+const changed = [...state.matchAll(/=> "([a-z]+)"/g)].map(match => match[1]).filter(name => name !== 'clean').sort();
+const css = read('web/docs/site.css');
+for (const rule of [/\.ref\.anchor-([a-z]+)/g, /\[data-state="([a-z]+)"\] > \.state-dot/g]) {
+  assert.deepEqual([...css.matchAll(rule)].map(match => match[1]).sort(), changed, 'styles for ' + rule);
+}
 console.log('PASS: Pages forwards old links, keeps the docs snapshot and styles each changed reference');
