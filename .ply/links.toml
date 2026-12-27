@@ -10,5 +10,7 @@ code = [
   "crates/ply-ui/src/snapshot.rs",
   "crates/ply-core/src/graph.rs",
   "crates/ply-core/src/bundle.rs",
+  "crates/ply-core/src/releases.rs",
+  "crates/ply-cli/src/releases_cmd.rs",
   "crates/ply-cli/src/main.rs",
 ]

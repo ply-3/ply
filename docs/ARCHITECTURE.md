@@ -275,6 +275,7 @@ symbols(path="crates/ply-cli/src", name="cmd_*", kind=fn)
 | `ply_cli::cmd_ui` | fn | `crates/ply-cli/src/main.rs` |
 | `ply_cli::mcp_cmd::cmd_mcp` | fn | `crates/ply-cli/src/mcp_cmd.rs` |
 | `ply_cli::overview::cmd_overview` | fn | `crates/ply-cli/src/overview.rs` |
+| `ply_cli::releases_cmd::cmd_releases` | fn | `crates/ply-cli/src/releases_cmd.rs` |
 | `ply_cli::render_cmd::cmd_render` | fn | `crates/ply-cli/src/render_cmd.rs` |
 | `ply_cli::search_cmd::cmd_search` | fn | `crates/ply-cli/src/search_cmd.rs` |
 

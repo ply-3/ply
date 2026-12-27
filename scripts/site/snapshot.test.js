@@ -47,6 +47,12 @@ assert.throws(() => checkBundle(source, other), /target/);
 const extra = { ...download, omitted: [...download.omitted, { doc_id: 'missing' }] };
 assert.throws(() => checkBundle(source, extra), /omissions/);
 
+// The version in Cargo.toml has a section in the changelog, and Pages shows it.
+const manifest = fs.readFileSync(path.join(__dirname, '../../Cargo.toml'), 'utf8');
+const version = manifest.match(/^version = "([^"]+)"$/m)[1];
+const release = data.releases.releases.find(r => r.version === version);
+assert.ok(release?.entries.length, 'CHANGELOG.md has no entries for ' + version);
+
 const encode = value => `window.PLY_SITE = ${JSON.stringify(value)};`;
 assert.throws(() => readSite('window.OTHER = {};'), /PLY_SITE/);
 assert.throws(() => readSite(encode({ ...data, site_schema_version: 2 })), /site_schema_version/);
@@ -65,4 +71,11 @@ assert.throws(() => readSite(encode(data)), /edges\[0\]\.state/);
 const fresh = readSite(read('site-data.js'));
 delete fresh.files.find(f => f.slices.length).slices[0].editable_by_agent;
 assert.throws(() => readSite(encode(fresh)), /editable_by_agent/);
+// An unknown history must not read as "nothing is missing".
+const unsure = readSite(read('site-data.js'));
+delete unsure.releases.history;
+assert.throws(() => readSite(encode(unsure)), /releases\.history/);
+const unsafe = readSite(read('site-data.js'));
+delete unsafe.releases.releases.find(r => r.entries.length).entries[0].html;
+assert.throws(() => readSite(encode(unsafe)), /entries\[0\]\.html/);
 console.log('PASS: Pages v1 snapshot and linked context files');

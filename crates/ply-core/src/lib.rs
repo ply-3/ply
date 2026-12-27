@@ -11,6 +11,7 @@ pub mod overview;
 pub mod pages;
 pub mod parser;
 pub mod query;
+pub mod releases;
 pub mod render;
 pub mod report;
 pub mod retired;
