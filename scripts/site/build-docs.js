@@ -12,7 +12,9 @@
 //   - `ply build` for the docs, their rendered HTML, and the anchor graph,
 //   - `ply context --for <file>` (Markdown and JSON) for every source file,
 //   - `ply graph --json` for each spec's body, which steps.js reads the
-//     step headings from. A step heading without a state fails the build.
+//     step headings from. A step heading without a state fails the build,
+//   - `ply releases --json --html` for the log of releases, which the hosted
+//     site shows at https://ply3.dev/releases.
 //
 // The output directory also holds the agent-facing files: one bundle per
 // source file under context/, and an llms.txt index of the bundles and docs.
@@ -149,6 +151,7 @@ function main() {
     graph: snap.graph,
     files,
     roadmap: road,
+    releases: JSON.parse(run(['releases', '--json', '--html'])),
   };
   writeFile('site-data.js', `window.PLY_SITE = ${JSON.stringify(data)};\n`);
 
