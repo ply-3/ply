@@ -11,7 +11,7 @@
 //! heading that Ply doesn't know keeps its author's words, and a shallow clone
 //! reports no counts.
 
-use std::cmp::Ordering;
+use std::cmp::{Ordering, Reverse};
 use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 
@@ -43,6 +43,30 @@ pub struct ReleaseLog {
     pub changelog: Option<String>,
     pub history: HistoryState,
     pub releases: Vec<Release>,
+    /// The changelog's link definitions, as `[label]: address` lines. An entry
+    /// taken out of the file needs them to keep its links.
+    #[serde(skip)]
+    pub links: Vec<LinkDefinition>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LinkDefinition {
+    label: String,
+    line: String,
+}
+
+/// `text`, followed by the definitions that it uses and doesn't hold.
+pub fn with_links(text: &str, links: &[LinkDefinition]) -> String {
+    let lower = text.to_lowercase();
+    let used: Vec<&str> = (links.iter())
+        .filter(|link| lower.contains(&format!("[{}]", link.label)))
+        .map(|link| link.line.as_str())
+        .filter(|line| !text.contains(line))
+        .collect();
+    if used.is_empty() {
+        return text.to_string();
+    }
+    format!("{text}\n\n{}", used.join("\n"))
 }
 
 /// How much of the git history the log could read.
@@ -76,6 +100,9 @@ pub struct Release {
     pub state: ReleaseState,
     /// The date in the changelog's heading, or else the tag's.
     pub date: Option<String>,
+    /// Whether the heading says `[YANKED]`, for a version that nobody should
+    /// install.
+    pub yanked: bool,
     pub tag: Option<Tag>,
     /// The tag before this one on the branch, for a comparison link.
     pub previous_tag: Option<String>,
@@ -88,7 +115,8 @@ pub struct Release {
     /// How many commits the branch gained since `previous_tag`. `None` when
     /// the history can't say.
     pub commits: Option<usize>,
-    /// The ones among them that left the changelog as it was, newest first.
+    /// The ones among them that left the changelog as it was and that no entry
+    /// names, newest first.
     pub without_entry: Option<Vec<Commit>>,
 }
 
@@ -118,8 +146,10 @@ pub struct Entry {
     pub html: Option<String>,
     /// Its first line in the changelog.
     pub line: usize,
-    /// The commit that brought that line to the branch in these words. `None`
-    /// when nobody committed it yet, or the history can't say.
+    /// The commit of the pull request that the entry names at its end, as in
+    /// `(#12)`, or else the one that brought its first line to the branch in
+    /// these words. `None` when nobody committed it yet, or the history can't
+    /// say.
     pub commit: Option<Commit>,
 }
 
@@ -241,7 +271,8 @@ pub struct History {
     /// The commits of the branch, newest first, following first parents.
     pub branch: Vec<Commit>,
     /// The commits among `branch` that changed the changelog, newest first.
-    pub changelog_edits: Vec<Edit>,
+    /// `None` when git couldn't read them, as in a partial clone.
+    pub changelog_edits: Option<Vec<Edit>>,
 }
 
 /// What one commit did to the changelog.
@@ -254,27 +285,23 @@ pub struct Edit {
 
 /// Joins a changelog, as its path and text, to the history.
 pub fn release_log(changelog: Option<(&str, &str)>, history: &History) -> ReleaseLog {
-    let sections = changelog.map_or_else(Vec::new, |(_, text)| read_changelog(text));
-    let mut releases: Vec<Release> = sections
-        .into_iter()
-        .map(|section| section.release(history))
+    let text = changelog.map_or("", |(_, text)| text);
+    let links = link_definitions(text);
+    let tags = VersionTags::of(&history.tags);
+    let mut releases: Vec<Release> = (read_changelog(text).into_iter())
+        .map(|section| section.release(&tags, history.state, &links))
         .collect();
-    for tag in &history.tags {
-        let Some(version) = tag_version(&tag.name) else {
-            continue;
-        };
-        if !releases
-            .iter()
-            .any(|r| r.version.as_deref() == Some(version))
-        {
+    let mut known: HashSet<String> = (releases.iter())
+        .filter_map(|release| release.version.as_deref().map(version_key))
+        .collect();
+    for (version, tag) in &tags.0 {
+        if known.insert(version_key(version)) {
             releases.push(Release::from_tag(version, tag));
         }
     }
     if history.state == HistoryState::Complete {
-        count_changes(&mut releases, history);
-        if let Some((_, text)) = changelog {
-            credit_entries(&mut releases, text, history);
-        }
+        credit_entries(&mut releases, text, history);
+        count_changes(&mut releases, &tags, history);
     }
     releases.sort_by(|a, b| match (&a.version, &b.version) {
         (None, None) => Ordering::Equal,
@@ -287,7 +314,40 @@ pub fn release_log(changelog: Option<(&str, &str)>, history: &History) -> Releas
         changelog: changelog.map(|(path, _)| path.to_string()),
         history: history.state,
         releases,
+        links,
     }
+}
+
+/// The tags that name a version, the most exact first: a project can move
+/// `v1.2` to each patch, so `v1.2.0` says more about 1.2.0.
+struct VersionTags<'a>(Vec<(&'a str, &'a Tag)>);
+
+impl<'a> VersionTags<'a> {
+    fn of(tags: &'a [Tag]) -> Self {
+        let mut tags: Vec<(&str, &Tag)> = (tags.iter())
+            .filter_map(|tag| Some((tag_version(&tag.name)?, tag)))
+            .collect();
+        tags.sort_by_key(|(version, _)| Reverse(version.len()));
+        Self(tags)
+    }
+
+    /// The tag with the same spelling, or else with the same version, as
+    /// `v1.2.0` is for a heading that says 1.2.
+    fn find(&self, version: &str) -> Option<&'a Tag> {
+        let same = |(other, _): &&(&str, &Tag)| *other == version;
+        let key = version_key(version);
+        (self.0.iter().find(same))
+            .or_else(|| self.0.iter().find(|(other, _)| version_key(other) == key))
+            .map(|(_, tag)| *tag)
+    }
+}
+
+/// The same text for every spelling of one version: 1.2 is 1.2.0.
+fn version_key(version: &str) -> String {
+    let mut parts = numbers(version).unwrap_or_default();
+    parts.resize(4, 0);
+    let rest = version.find(['-', '+']).map_or("", |at| &version[at..]);
+    format!("{parts:?}{rest}")
 }
 
 impl Release {
@@ -296,6 +356,7 @@ impl Release {
             version,
             state,
             date: None,
+            yanked: false,
             tag: None,
             previous_tag: None,
             line: None,
@@ -315,13 +376,16 @@ impl Release {
     }
 }
 
-/// Gives each entry the commit that wrote its first line.
+/// Gives each entry the commit that made the change, as far as anyone can say.
 ///
-/// A release moves entries under new headings, so a commit that removes a line
-/// and adds the same line wrote nothing. Going back from the newest commit, the
-/// author is the first one that adds the line without removing it. Ply doesn't
-/// use `git blame` for this: its search for moved lines can match the blank
-/// lines around an entry, and then it names the commit of the release.
+/// An entry that ends in `(#12)` names its pull request, which is the only way
+/// to know it when someone writes the entry later. Any other entry gets the
+/// commit that wrote its first line. A release moves entries under new
+/// headings, so a commit that removes a line and adds the same line wrote
+/// nothing. Going back from the newest commit, the author is the first one that
+/// adds the line without removing it. Ply doesn't use `git blame` for this: its
+/// search for moved lines can match the blank lines around an entry, and then
+/// it names the commit of the release.
 fn credit_entries(releases: &mut [Release], text: &str, history: &History) {
     let lines: Vec<&str> = text.lines().map(str::trim).collect();
     let mut times: HashMap<&str, usize> = HashMap::new();
@@ -331,9 +395,12 @@ fn credit_entries(releases: &mut [Release], text: &str, history: &History) {
     let commits: HashMap<&str, &Commit> = (history.branch.iter())
         .map(|commit| (commit.commit.as_str(), commit))
         .collect();
+    let pulls: HashMap<u64, &Commit> = (history.branch.iter().rev())
+        .filter_map(|commit| Some((commit.pull_request?, commit)))
+        .collect();
     // How often each commit added a line, less how often it removed it.
     let mut edits: HashMap<&str, Vec<(&str, isize)>> = HashMap::new();
-    for edit in &history.changelog_edits {
+    for edit in history.changelog_edits.iter().flatten() {
         let added = edit.added.iter().map(|line| (line, 1));
         let removed = edit.removed.iter().map(|line| (line, -1));
         for (line, change) in added.chain(removed) {
@@ -351,6 +418,13 @@ fn credit_entries(releases: &mut [Release], text: &str, history: &History) {
         }
     }
     for entry in releases.iter_mut().flat_map(|r| &mut r.entries) {
+        let named = named_pull_request(&entry.text)
+            .and_then(|(text, number)| Some((text.to_string(), *pulls.get(&number)?)));
+        if let Some((text, commit)) = named {
+            entry.text = text;
+            entry.commit = Some(commit.clone());
+            continue;
+        }
         let line = lines.get(entry.line - 1).copied().unwrap_or_default();
         entry.commit = edits
             .get(line)
@@ -362,72 +436,95 @@ fn credit_entries(releases: &mut [Release], text: &str, history: &History) {
     }
 }
 
+/// Splits `Text. (#12)` into the text and the number.
+fn named_pull_request(text: &str) -> Option<(&str, u64)> {
+    let (text, number) = text.strip_suffix(')')?.rsplit_once("(#")?;
+    Some((text.trim_end(), number.parse().ok()?))
+}
+
 /// Gives each release the commits that reached the branch after the tag before
 /// it. The branch has one order, so each tag on it ends one release and starts
 /// the next. A tag on another branch gets no count.
-fn count_changes(releases: &mut Vec<Release>, history: &History) {
+fn count_changes(releases: &mut Vec<Release>, version_tags: &VersionTags, history: &History) {
     let place: HashMap<&str, usize> = (history.branch.iter().enumerate())
         .map(|(at, commit)| (commit.commit.as_str(), at))
         .collect();
-    let mut tags: Vec<(usize, &Tag)> = (history.tags.iter())
-        .filter(|tag| tag_version(&tag.name).is_some())
-        .filter_map(|tag| Some((*place.get(tag.commit.as_str())?, tag)))
+    let mut tags: Vec<(usize, &str, &Tag)> = (version_tags.0.iter())
+        .filter_map(|(version, tag)| Some((*place.get(tag.commit.as_str())?, *version, *tag)))
         .collect();
-    tags.sort_by_key(|(at, _)| *at);
-    let edited: HashSet<&str> = (history.changelog_edits.iter())
-        .map(|edit| edit.commit.as_str())
-        .collect();
+    tags.sort_by_key(|(at, _, _)| *at);
+    let described: Option<HashSet<String>> = history.changelog_edits.as_ref().map(|edits| {
+        let named = releases.iter().flat_map(|release| &release.entries);
+        (edits.iter().map(|edit| edit.commit.clone()))
+            .chain(named.filter_map(|entry| Some(entry.commit.as_ref()?.commit.clone())))
+            .collect()
+    });
     let changes = |range: Range<usize>| {
         let commits = &history.branch[range];
-        let quiet = (commits.iter())
-            .filter(|commit| !edited.contains(commit.commit.as_str()))
-            .cloned()
-            .collect();
-        (Some(commits.len()), Some(quiet))
+        let quiet = described.as_ref().map(|described| {
+            (commits.iter())
+                .filter(|commit| !described.contains(&commit.commit))
+                .cloned()
+                .collect()
+        });
+        (Some(commits.len()), quiet)
     };
     for release in releases.iter_mut() {
-        let Some(at) = release.tag.as_ref().and_then(|tag| {
-            tags.iter()
-                .find(|(_, other)| other.name == tag.name)
-                .map(|(at, _)| *at)
-        }) else {
+        let Some(at) = (release.tag.as_ref()).and_then(|tag| place.get(tag.commit.as_str())) else {
             continue;
         };
         // Two tags can name one commit, so look for the next commit.
-        if let Some((before, tag)) = tags.iter().find(|(other, _)| *other > at) {
+        let next = tags.partition_point(|(other, _, _)| other <= at);
+        if let Some((before, _, tag)) = tags.get(next) {
             release.previous_tag = Some(tag.name.clone());
-            (release.commits, release.without_entry) = changes(at..*before);
+            (release.commits, release.without_entry) = changes(*at..*before);
         }
     }
 
-    let Some((newest, tag)) = tags.first() else {
+    let Some((newest, newest_version, tag)) = tags.first() else {
         return;
     };
     let pending = 0..*newest;
-    // A version that has its section and waits for its tag owns this work.
-    let newest_version = tag_version(&tag.name).unwrap_or_default();
-    let waiting = (0..releases.len())
-        .filter(|&i| releases[i].state == ReleaseState::Untagged)
-        .filter(|&i| {
-            let version = releases[i].version.as_deref().unwrap_or_default();
-            compare_versions(version, newest_version) == Ordering::Greater
-        })
-        .min_by(|&a, &b| {
-            let version = |i: usize| releases[i].version.as_deref().unwrap_or_default();
-            compare_versions(version(a), version(b))
-        })
-        .or_else(|| releases.iter().position(|r| r.version.is_none()));
-    let owner = match waiting {
-        Some(at) => at,
-        None if pending.is_empty() => return,
-        None => {
+    let Some(owner) = pending_owner(releases, newest_version) else {
+        return;
+    };
+    let release = match owner {
+        Pending::Release(at) => &mut releases[at],
+        Pending::Nobody if pending.is_empty() => return,
+        Pending::Nobody => {
             releases.push(Release::new(None, ReleaseState::Unreleased));
-            releases.len() - 1
+            let last = releases.len() - 1;
+            &mut releases[last]
         }
     };
-    let release = &mut releases[owner];
     release.previous_tag = Some(tag.name.clone());
     (release.commits, release.without_entry) = changes(pending);
+}
+
+enum Pending {
+    Release(usize),
+    Nobody,
+}
+
+/// Which release has the work after the newest tag: a version that has its
+/// section and waits for its tag, or else what isn't released. `None` when two
+/// of them share that work, because no tag says where one ends.
+fn pending_owner(releases: &[Release], newest: &str) -> Option<Pending> {
+    let waiting: Vec<usize> = (0..releases.len())
+        .filter(|&at| releases[at].state == ReleaseState::Untagged)
+        .filter(|&at| {
+            let version = releases[at].version.as_deref().unwrap_or_default();
+            compare_versions(version, newest).is_gt()
+        })
+        .collect();
+    let unreleased = releases.iter().position(|r| r.version.is_none());
+    let more = unreleased.is_some_and(|at| !releases[at].entries.is_empty());
+    match (waiting[..].as_ref(), unreleased) {
+        ([], Some(at)) => Some(Pending::Release(at)),
+        ([], None) => Some(Pending::Nobody),
+        ([at], _) if !more => Some(Pending::Release(*at)),
+        _ => None,
+    }
 }
 
 /// The version that a tag names: `v1.2.0` or `1.2.0`. A tag such as
@@ -505,17 +602,21 @@ fn compare_pre_releases(a: &str, b: &str) -> Ordering {
 struct Section {
     version: Option<String>,
     date: Option<String>,
+    yanked: bool,
     line: usize,
     notes: String,
     entries: Vec<Entry>,
 }
 
 impl Section {
-    fn release(self, history: &History) -> Release {
-        let tag = self.version.as_deref().and_then(|version| {
-            (history.tags.iter()).find(|tag| tag_version(&tag.name) == Some(version))
-        });
-        let state = match (&self.version, tag, history.state) {
+    fn release(
+        self,
+        tags: &VersionTags,
+        history: HistoryState,
+        links: &[LinkDefinition],
+    ) -> Release {
+        let tag = (self.version.as_deref()).and_then(|version| tags.find(version));
+        let state = match (&self.version, tag, history) {
             (None, _, _) => ReleaseState::Unreleased,
             (Some(_), Some(_), _) => ReleaseState::Tagged,
             (Some(_), None, HistoryState::Complete) => ReleaseState::Untagged,
@@ -525,7 +626,8 @@ impl Section {
             date: self.date.or_else(|| tag.map(|tag| tag.date.clone())),
             tag: tag.cloned(),
             line: Some(self.line),
-            notes: Some(self.notes),
+            yanked: self.yanked,
+            notes: Some(with_links(&self.notes, links)),
             entries: self.entries,
             ..Release::new(self.version, state)
         }
@@ -548,13 +650,16 @@ enum Top {
 
 /// Reads the sections that name a version, or unreleased work, in the order of
 /// the file. What comes before the first one introduces the file, and isn't a
-/// change.
+/// change. Neither is a section about something else, such as `## Older
+/// versions`, at the level of the versions or above it.
 fn read_changelog(text: &str) -> Vec<Section> {
     let lines = LineStarts::of(text);
     let mut sections: Vec<Section> = Vec::new();
     let mut level = None;
-    let mut group: Option<String> = None;
-    let mut body_starts = 0;
+    // The headings between the version and the entry, the outermost first.
+    let mut groups: Vec<(HeadingLevel, String)> = Vec::new();
+    // Where the open section's notes start.
+    let mut open: Option<usize> = None;
     for block in top_blocks(text) {
         match block {
             Top::Heading {
@@ -562,38 +667,38 @@ fn read_changelog(text: &str) -> Vec<Section> {
                 text: heading,
                 range,
             } => {
+                let deeper = level.is_some_and(|top| at > top);
                 let named = section_heading(&heading)
                     // Some tools write a patch release one level down. Without a
                     // date, a deeper heading such as "3.0 clients" is a topic.
-                    .filter(|(_, date)| level.is_none_or(|top| at <= top) || date.is_some());
-                let Some((version, date)) = named else {
-                    // A heading above the versions ends the last one.
-                    if level.is_some_and(|top| at < top) {
-                        close(&mut sections, text, body_starts..range.start);
-                        break;
-                    }
-                    group = Some(heading.trim().to_string());
-                    continue;
-                };
-                close(&mut sections, text, body_starts..range.start);
-                level.get_or_insert(at);
-                group = None;
-                body_starts = range.end;
-                sections.push(Section {
-                    version,
-                    date,
-                    line: lines.line_of(range.start),
-                    notes: String::new(),
-                    entries: Vec::new(),
-                });
+                    .filter(|named| !deeper || named.date.is_some());
+                if let Some(named) = named {
+                    close(&mut sections, text, open, range.start);
+                    level.get_or_insert(at);
+                    groups.clear();
+                    open = Some(range.end);
+                    sections.push(Section {
+                        version: named.version,
+                        date: named.date,
+                        yanked: named.yanked,
+                        line: lines.line_of(range.start),
+                        notes: String::new(),
+                        entries: Vec::new(),
+                    });
+                } else if deeper || (level == Some(at) && ChangeKind::of(&heading).is_some()) {
+                    groups.retain(|(above, _)| *above < at);
+                    groups.push((at, heading.trim().to_string()));
+                } else {
+                    close(&mut sections, text, open.take(), range.start);
+                }
             }
             Top::Entry { item, title, range } => {
-                let Some(section) = sections.last_mut() else {
+                let Some(section) = sections.last_mut().filter(|_| open.is_some()) else {
                     continue;
                 };
                 section.entries.push(Entry {
-                    kind: group.as_deref().and_then(ChangeKind::of),
-                    group: group.clone(),
+                    kind: (groups.iter().rev()).find_map(|(_, words)| ChangeKind::of(words)),
+                    group: groups.last().map(|(_, words)| words.clone()),
                     item,
                     title,
                     text: entry_text(&text[range.clone()], item),
@@ -604,16 +709,28 @@ fn read_changelog(text: &str) -> Vec<Section> {
             }
         }
     }
-    if sections.last().is_some_and(|s| s.notes.is_empty()) {
-        close(&mut sections, text, body_starts..text.len());
-    }
+    close(&mut sections, text, open, text.len());
     sections
 }
 
-fn close(sections: &mut [Section], text: &str, body: Range<usize>) {
-    if let Some(section) = sections.last_mut() {
-        section.notes = text.get(body).unwrap_or_default().trim().to_string();
+/// Gives the last section its notes, from `open` to `end`, if it's still open.
+fn close(sections: &mut [Section], text: &str, open: Option<usize>, end: usize) {
+    if let (Some(section), Some(start)) = (sections.last_mut(), open) {
+        section.notes = text.get(start..end).unwrap_or_default().trim().to_string();
     }
+}
+
+fn link_definitions(text: &str) -> Vec<LinkDefinition> {
+    let parser = Parser::new_ext(text, MARKDOWN_OPTIONS);
+    let mut links: Vec<(usize, LinkDefinition)> = (parser.reference_definitions().iter())
+        .filter_map(|(label, link)| {
+            let line = text.get(link.span.clone())?.trim().to_string();
+            let label = label.to_lowercase();
+            Some((link.span.start, LinkDefinition { label, line }))
+        })
+        .collect();
+    links.sort_by_key(|(at, _)| *at);
+    links.into_iter().map(|(_, link)| link).collect()
 }
 
 fn top_blocks(text: &str) -> Vec<Top> {
@@ -713,30 +830,59 @@ fn entry_text(source: &str, item: bool) -> String {
     let mut lines = content.lines();
     let mut out = lines.next().unwrap_or_default().to_string();
     for line in lines {
-        let blank = line.len() - line.trim_start_matches(' ').len();
+        // A tab reaches the next column that is a multiple of four.
+        let rest = line.trim_start_matches([' ', '\t']);
+        let columns = line[..line.len() - rest.len()]
+            .chars()
+            .fold(
+                0usize,
+                |at, c| {
+                    if c == '\t' {
+                        at / 4 * 4 + 4
+                    } else {
+                        at + 1
+                    }
+                },
+            );
         out.push('\n');
-        out.push_str(&line[blank.min(indent)..]);
+        out.push_str(&" ".repeat(columns.saturating_sub(indent)));
+        out.push_str(rest);
     }
     out.trim().to_string()
 }
 
-/// The version that a heading names, and its date. The outer `None` is any
-/// other heading, and the inner one is unreleased work.
-fn section_heading(text: &str) -> Option<(Option<String>, Option<String>)> {
-    let mut words = text
+/// What a heading says about a release.
+#[derive(Debug, PartialEq, Eq)]
+struct Named {
+    /// `None` for unreleased work.
+    version: Option<String>,
+    date: Option<String>,
+    yanked: bool,
+}
+
+/// Reads a heading that names a version or unreleased work.
+fn section_heading(text: &str) -> Option<Named> {
+    let words: Vec<&str> = text
         .split(|c: char| c.is_whitespace() || matches!(c, '(' | ')'))
         .map(|word| word.trim_matches(['[', ']', ':', ',']))
-        .filter(|word| !word.is_empty());
-    let mut first = words.next()?;
-    if first.eq_ignore_ascii_case("version") || first.eq_ignore_ascii_case("release") {
-        first = words.next()?;
-    }
-    let date = words.find(|word| is_date(word)).map(str::to_string);
-    if first.eq_ignore_ascii_case("unreleased") {
-        return Some((None, date));
-    }
-    let version = first.strip_prefix(['v', 'V']).unwrap_or(first);
-    is_version(version).then(|| (Some(version.to_string()), date))
+        .filter(|word| !word.is_empty())
+        .collect();
+    let is = |word: &str, other: &str| word.eq_ignore_ascii_case(other);
+    let skip = words
+        .first()
+        .is_some_and(|w| is(w, "version") || is(w, "release"));
+    let (first, rest) = words[usize::from(skip)..].split_first()?;
+    let version = if is(first, "unreleased") {
+        None
+    } else {
+        let version = first.strip_prefix(['v', 'V']).unwrap_or(first);
+        Some(is_version(version).then(|| version.to_string())?)
+    };
+    Some(Named {
+        version,
+        date: (rest.iter().find(|word| is_date(word))).map(ToString::to_string),
+        yanked: rest.iter().any(|word| is(word, "yanked")),
+    })
 }
 
 /// Whether a word is a date such as `2026-12-23`.
@@ -817,7 +963,7 @@ First.
             state: HistoryState::Complete,
             tags,
             branch: branch.iter().map(|(id, s)| commit(id, s)).collect(),
-            changelog_edits: changed.iter().map(|id| edit(id, &[], &[])).collect(),
+            changelog_edits: Some(changed.iter().map(|id| edit(id, &[], &[])).collect()),
         }
     }
 
@@ -885,10 +1031,19 @@ First.
             ("[1.2.0] - 2026-12-19", Some("1.2.0"), Some("2026-12-19")),
             ("Version 1.2", Some("1.2"), None),
             ("1.2.0-rc.1", Some("1.2.0-rc.1"), None),
+            (
+                "[1.2.0] - 2026-12-19 [YANKED]",
+                Some("1.2.0"),
+                Some("2026-12-19"),
+            ),
             ("[Unreleased]", None, None),
         ] {
             let found = section_heading(heading);
-            let expected = (version.map(String::from), date.map(String::from));
+            let expected = Named {
+                version: version.map(String::from),
+                date: date.map(String::from),
+                yanked: heading.contains("YANKED"),
+            };
             assert_eq!(found, Some(expected), "{heading}");
         }
         for heading in [
@@ -977,7 +1132,7 @@ First.
         let text = "## 1.0.0\n\n- Moved.\n- Reworded.\n- Bug fixes.\n- Not committed.\n\n## 0.9.0\n\n- Bug fixes.\n";
         let branch = [("c", "Release"), ("b", "Reword"), ("a", "Write")];
         let mut history = history(vec![], &branch, &[]);
-        history.changelog_edits = vec![
+        history.changelog_edits = Some(vec![
             edit(
                 "c",
                 &["- Moved.", "- Bug fixes."],
@@ -989,7 +1144,7 @@ First.
                 &["- Moved.", "- Words.", "- Bug fixes.", "- Not committed."],
                 &[],
             ),
-        ];
+        ]);
         let log = log(text, &history);
         let credits: Vec<_> = (log.releases[0].entries.iter())
             .map(|entry| entry.commit.as_ref().map(|c| c.commit.as_str()))
@@ -1056,5 +1211,115 @@ First.
             read("Close #3 (again)", ""),
             ("Close #3 (again)".into(), None)
         );
+    }
+
+    // The notes become the text of a published release.
+    #[test]
+    fn a_section_about_something_else_is_in_no_release() {
+        for (other, versions) in [
+            ("## Older versions", vec!["2.0.0", "1.9.0"]),
+            ("# 1.x series", vec!["2.0.0", "1.9.0"]),
+        ] {
+            let text =
+                format!("## 2.0.0\n\n- b\n\n{other}\n\n- see HISTORY.md\n\n## 1.9.0\n\n- a\n");
+            let log = log(&text, &History::default());
+            assert_eq!(names(&log), versions, "{other}");
+            assert_eq!(log.releases[0].notes.as_deref(), Some("- b"), "{other}");
+            assert_eq!(log.releases[0].entries.len(), 1, "{other}");
+        }
+        let log = log("## 1.0.0\n\n# Appendix\n\nMore.\n", &History::default());
+        assert_eq!(log.releases[0].notes.as_deref(), Some(""));
+        assert!(log.releases[0].entries.is_empty());
+    }
+
+    #[test]
+    fn a_topic_under_a_known_heading_keeps_its_kind() {
+        let text = "## 1.0.0\n\n### Added\n\n#### API\n\n- a\n\n### Fixed\n\n- b\n";
+        let log = log(text, &History::default());
+        let kinds: Vec<_> = (log.releases[0].entries.iter())
+            .map(|entry| (entry.kind, entry.group.as_deref()))
+            .collect();
+        assert_eq!(
+            kinds,
+            [
+                (Some(ChangeKind::Added), Some("API")),
+                (Some(ChangeKind::Fixed), Some("Fixed"))
+            ]
+        );
+    }
+
+    #[test]
+    fn an_entry_can_name_the_pull_request_that_it_describes() {
+        let text = "## Unreleased\n\n- Late. (#5)\n- An issue. (#99)\n";
+        let branch = [
+            ("c", "Write it down (#6)"),
+            ("b", "Fix it (#5)"),
+            ("a", "One"),
+        ];
+        let mut history = history(vec![tag("v0.1.0", "a")], &branch, &[]);
+        history.changelog_edits =
+            Some(vec![edit("c", &["- Late. (#5)", "- An issue. (#99)"], &[])]);
+        let log = log(text, &history);
+        let release = &log.releases[0];
+        let pull = |at: usize| release.entries[at].commit.as_ref().unwrap().pull_request;
+        assert_eq!(
+            (pull(0), release.entries[0].text.as_str()),
+            (Some(5), "Late.")
+        );
+        // No pull request on the branch has this number, so it stays text.
+        assert_eq!(pull(1), Some(6));
+        assert_eq!(release.entries[1].text, "An issue. (#99)");
+        assert_eq!(release.commits, Some(2));
+        assert_eq!(release.without_entry.as_deref(), Some(&[][..]));
+    }
+
+    #[test]
+    fn work_that_two_versions_share_belongs_to_neither() {
+        let branch = [("c", "Three"), ("b", "Two"), ("a", "One")];
+        for text in [
+            "## 0.3.0\n\n- c\n\n## 0.2.0\n\n- b\n\n## 0.1.0\n",
+            "## Unreleased\n\n- c\n\n## 0.2.0\n\n- b\n\n## 0.1.0\n",
+        ] {
+            let log = log(text, &history(vec![tag("v0.1.0", "a")], &branch, &[]));
+            assert!(log.releases.iter().all(|r| r.commits.is_none()), "{text}");
+        }
+    }
+
+    #[test]
+    fn a_tag_can_spell_the_version_in_another_way() {
+        let branch = [("b", "Two"), ("a", "One")];
+        let moved = history(vec![tag("v1.2", "b"), tag("v1.2.0", "a")], &branch, &[]);
+        let one = log("## 1.2.0\n\n- a\n", &moved);
+        assert_eq!(one.releases[0].tag.as_ref().unwrap().name, "v1.2.0");
+        assert_eq!(names(&one), ["1.2.0"]);
+        let short = history(vec![tag("v1.2.0", "b")], &branch, &[]);
+        let two = log("## 1.2\n\n- a\n", &short);
+        assert_eq!(names(&two), ["1.2"]);
+        assert_eq!(two.releases[0].state, ReleaseState::Tagged);
+    }
+
+    #[test]
+    fn without_the_changelogs_history_nothing_is_called_undescribed() {
+        let branch = [("b", "Two"), ("a", "One")];
+        let mut history = history(vec![tag("v0.1.0", "a")], &branch, &[]);
+        history.changelog_edits = None;
+        let log = log("## Unreleased\n\n- b\n", &history);
+        assert_eq!(log.releases[0].commits, Some(1));
+        assert_eq!(log.releases[0].without_entry, None);
+        assert_eq!(log.releases[0].entries[0].commit, None);
+    }
+
+    #[test]
+    fn notes_and_entries_keep_their_links() {
+        let text = "## 1.1.0\n\n- See [#12][12].\n\n## 1.0.0\n\n- a\n\n[12]: https://example.org/12\n[13]: https://example.org/13\n";
+        let log = log(text, &History::default());
+        let notes = log.releases[0].notes.as_deref().unwrap();
+        assert_eq!(notes, "- See [#12][12].\n\n[12]: https://example.org/12");
+        assert!(with_links(&log.releases[0].entries[0].text, &log.links).ends_with("/12"));
+    }
+
+    #[test]
+    fn a_nested_list_stays_nested_with_tabs() {
+        assert_eq!(entry_text("- a\n\t- b\n  - c", true), "a\n  - b\n- c");
     }
 }

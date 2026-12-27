@@ -23,8 +23,12 @@ concurrency:
 
 jobs:
   build:
-    # A run of Release by hand builds archives and publishes nothing.
-    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push'
+    # A run of Release by hand builds archives and publishes nothing, and one
+    # that failed might have no downloads to show.
+    if: >-
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.conclusion == 'success')
     permissions:
       contents: read
     runs-on: ubuntu-latest

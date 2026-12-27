@@ -7,11 +7,11 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 ### Upgrade
 
 - **Upgrade short `test` anchors in Rust**: a `test` anchor that matched one test can now match a second one with the same name, and `ply check` then reports `E_AMBIGUOUS_ANCHOR`. The message names both tests. Add leading path segments to the anchor, as in `[[test:billing::tests::charges_once]]`, and run `ply ack`. A `symbols(...)` query in a generated region leaves these functions out unless it sets `tests`, so run `ply render` if `ply render --check` fails.
-- **Python debug strings**: the hash rules for Python are now `python-2`. Code that didn't change still passes with the lock that you have. If someone changes the label of a debug string that an older version recorded, `ply check` reports `W_UNCLASSIFIED_DRIFT`, because the old record can't show what changed. Review the code, and then run `ply ack`.
+- **Python debug strings**: the hash rules for Python are now `python-2`. Code that didn't change still passes with the lock that you have. After you upgrade, run `ply check --strict`, review what it reports, and then run `ply ack`. Until you do, any later change to Python code that a doc anchors is the warning `W_UNCLASSIFIED_DRIFT`, even if the signature changed, and `ply check` without `--strict` passes. (#129)
 
 ### Added
 
-- **A running log of releases**: `ply releases` joins `CHANGELOG.md` to the git tags. It shows what each version changed, which commit and pull request wrote each entry, and which commits since the last tag left the changelog as it was. `ply releases --since 0.2.0` shows what changed after the version that you run, and `ply releases 0.3.0 --notes` prints one version's notes for a GitHub release. It needs no setup and no network. A repository without a changelog gets its log from tags alone. `--json` prints the log, and `--html` adds each entry as HTML for a page.
+- **A running log of releases**: `ply releases` joins `CHANGELOG.md` to the git tags. It shows what each version changed, which pull request each entry comes from, and which commits since the last tag no entry names. `ply releases --since 0.2.0` shows what changed after the version that you run, and `ply releases 0.3.0 --notes` prints one version's notes for a GitHub release. It needs no setup and no network. A repository without a changelog gets its log from tags alone. `--json` prints the log, and `--html` adds each entry as HTML for a page.
 
 ### Changed
 
@@ -21,8 +21,8 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 ### Fixed
 
 - **Output piped to `head`**: when the program that reads the output of `ply` stops early, as in `ply symbols | head`, `ply` no longer panics with exit code 101. The command finishes with the exit code that it has without the pipe, so `ply check` still exits with 1 when it finds an error. A failed write to a full disk is still a failure.
-- **Labels in Python debug strings**: `f"{x=}"` prints the text `x=`, so an edit to `f"{x =}"` changes the output. `ply check` now reports it as drift. In 0.3.0, it passed.
-- **Retired notes in search**: a Markdown file outside the doc roots whose frontmatter isn't valid YAML could be listed as current after another doc replaced it. `ply search` now reads the replacement when the frontmatter is indented or has blank lines in a list.
+- **Labels in Python debug strings**: `f"{x=}"` prints the text `x=`, so an edit to `f"{x =}"` changes the output. `ply check` now reports it as drift. In 0.3.0, it passed. (#129)
+- **Retired notes in search**: a Markdown file outside the doc roots whose frontmatter isn't valid YAML could be listed as current after another doc replaced it. `ply search` now reads the replacement when the frontmatter is indented or has blank lines in a list. (#127)
 
 ## 0.3.0 (2026-12-23)
 
@@ -52,13 +52,13 @@ This file lists the changes that people who run Ply notice. A release's tag is `
 ### Upgrade
 
 - **The repository is `ply-3/ply`**: if a workflow has `uses: innerply/ply@v0.1.1`, change it to `uses: ply-3/ply@v0.2.0`. GitHub Actions doesn't follow a renamed owner. Releases from this one on are signed under `ply-3/ply`. To verify an earlier archive, see "Install" in the README.
-- **Upgrade SQL anchors**: the three SQL changes under "Fixed" raise the hash rules for SQL to `sql-4`. After you upgrade, `ply check` reports `W_UNCLASSIFIED_DRIFT` on an anchor to a table that 0.1.1 read only in part, and on an anchor to a column that a constraint names. The warning fails `--strict`, although the code didn't change. Review the table, because 0.1.1 might have missed a change to it, and then run `ply ack`. If one of the strings, numbers, or names that 0.1.1 didn't read changed after your last `ply ack`, the anchor to that code gets `W_UNCLASSIFIED_DRIFT` too, and this time the code did change. An anchor to a false column, such as `[[table:room_bookings.EXCLUDE]]`, is broken, so delete it. Other SQL anchors pass.
+- **Upgrade SQL anchors**: the three SQL changes under "Fixed" raise the hash rules for SQL to `sql-4`. After you upgrade, `ply check` reports `W_UNCLASSIFIED_DRIFT` on an anchor to a table that 0.1.1 read only in part, and on an anchor to a column that a constraint names. The warning fails `--strict`, although the code didn't change. Review the table, because 0.1.1 might have missed a change to it, and then run `ply ack`. If one of the strings, numbers, or names that 0.1.1 didn't read changed after your last `ply ack`, the anchor to that code gets `W_UNCLASSIFIED_DRIFT` too, and this time the code did change. An anchor to a false column, such as `[[table:room_bookings.EXCLUDE]]`, is broken, so delete it. Other SQL anchors pass. (#106)
 
 The lock format is the same as in 0.1.1, and the hash rules changed only for SQL. If no doc anchors SQL, you don't need to run `ply ack` after you upgrade. If one does, run `ply check --strict`, review what it reports, and then run `ply ack`. Until you do, a later change to that SQL is the warning `W_UNCLASSIFIED_DRIFT`, even if the signature changed.
 
 ### Added
 
-- **`ply` shows an overview**: without a command, `ply` shows which docs you can search, which have working code links, and which lack one, and it suggests a search. It writes nothing and needs no setup. In 0.1.1, it printed the usage text and exited with code 2. `ply init` shows the same overview after it writes `ply.toml`, and `ply overview --json` lists every searchable doc.
+- **`ply` shows an overview**: without a command, `ply` shows which docs you can search, which have working code links, and which lack one, and it suggests a search. It writes nothing and needs no setup. In 0.1.1, it printed the usage text and exited with code 2. `ply init` shows the same overview after it writes `ply.toml`, and `ply overview --json` lists every searchable doc. (#92)
 - **Code pages in `ply ui`**: the **Code** view has a page for each folder that holds code, and one for your SQL tables and Protocol Buffers messages. Ply writes them from the code and the comments above it, with no model and no setup. `ply build` leaves them out unless you pass `--code-pages`, because they hold names and comments from your code.
 - **Search existing docs** with `ply search "session token"`. It finds matching sections without anchors or mappings. Use `--json` or the `ply_search` MCP tool for the same paginated results.
 - **`ply mcp` is a server**: `ply mcp` runs a read-only Model Context Protocol (MCP) server over standard input and output. A coding agent's client starts it and calls four tools, `ply_context`, `ply_search`, `ply_check`, and `ply_diff`. The server answers MCP revision `2026-07-28` and the `initialize` handshake of revisions `2025-11-25` and `2025-06-18`. In 0.1.1, `ply mcp` without `--manifest` failed. To set it up, see "Use the MCP server" in the README.

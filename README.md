@@ -358,7 +358,7 @@ Four views exist: `symbols`, `schema`, `coverage`, and `drift`. A generated regi
 
 ```sh
 ply releases                    # every version, with counts
-ply releases unreleased         # what is merged and not released yet
+ply releases unreleased         # what the branch gained after its newest tag
 ply releases --since 0.2.0      # what changed after the version that you run
 ply releases 0.3.0 --notes      # one version's notes, for a GitHub release
 ```
@@ -366,11 +366,13 @@ ply releases 0.3.0 --notes      # one version's notes, for a GitHub release
 For each version, the log shows the following:
 
 - **Its entries**, by the headings of [Keep a Changelog](https://keepachangelog.com): Added, Changed, Deprecated, Removed, Fixed, and Security. Ply also reads Upgrade, for what a person must do, and headings that release tools write, such as Bug Fixes. Under any other heading, an entry has no type and keeps the heading's words.
-- **The commit and the pull request that wrote each entry.** Nobody types them: they come from the changelog's history. If a later commit reworded the entry, the log names that one.
-- **The commits that left the changelog as it was.** Before a release, read this list for a change that users should hear about.
+- **The commit and the pull request that wrote each entry.** They come from the changelog's history, also from before a rename of the file. If a later commit reworded the entry, the log names that one. If you write an entry after its change merged, end it with the pull request's number, as in `(#12)`, and the log names that one instead.
+- **The commits that no entry names**, without the ones that changed the changelog. Before a release, read this list for a change that users should hear about.
 - **Whether the version has a tag.** A tag without a section in the changelog is in the log too, so a repository that has only tags gets a log.
 
-Ply reads `CHANGELOG.md`, `CHANGES.md`, `HISTORY.md`, or `RELEASES.md` at the root, or `docs/CHANGELOG.md`. For another file, use `--file <path>`. A version heading looks like `## 1.2.0`, `## v1.2.0 (2026-12-19)`, or `## [1.2.0] - 2026-12-19`, and its tag is `1.2.0` or `v1.2.0`. Tags for one package of several, such as `parser-v1.2.0`, aren't read. In a shallow clone, Ply says so and gives no counts, commits, or missing tags.
+Ply reads `CHANGELOG.md`, `CHANGES.md`, `HISTORY.md`, or `RELEASES.md` at the root, or `docs/CHANGELOG.md`. For another file, use `--file <path>`. A version heading looks like `## 1.2.0`, `## v1.2.0 (2026-12-19)`, or `## [1.2.0] - 2026-12-19`, and its tag is `1.2.0` or `v1.2.0`. Tags for one package of several, such as `parser-v1.2.0`, aren't read. A heading that names no version, such as `## Older versions`, ends the version above it.
+
+The log leaves out what it can't know. A shallow clone gives no counts, commits, or missing tags, and a partial clone gives no commit for an entry. A tag that isn't on the branch, such as one on a release branch, gets no count, and the next count starts from the newest tag on the branch. If two versions wait for a tag, neither gets a count.
 
 `ply releases --json` prints the log for your own page, and `--html` adds each entry as HTML that is safe to insert. The fields can change until a contract freezes them. This repository publishes its log that way, at [ply3.dev/releases](https://ply3.dev/releases), and [its release workflow](./.github/workflows/release.yml) uses `--notes`, so a tag without notes publishes nothing.
 

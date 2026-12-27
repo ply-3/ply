@@ -22,7 +22,7 @@ Check `git remote get-url origin` and `git status -sb` before editing. Directory
   ```
 - Never edit the text between `<!-- ply:generated begin` and `<!-- ply:generated end -->` markers by hand. If `ply render --check` fails, edit the `ply-graph` query above the region if needed, then run `cargo run -q -p ply-cli -- render`.
 - Do not silence a failing lint with `#[allow(...)]`; `allow_attributes` denies it. Fix the code. Where an exception is intended, use `#[expect(..., reason = "...")]`.
-- When someone who runs Ply will notice a change, add its entry to `CHANGELOG.md` under `## Unreleased` in the same change, below `### Upgrade`, `### Added`, `### Changed`, or `### Fixed`. Leave out the pull request's number: `ply releases` finds it.
+- When someone who runs Ply will notice a change, add its entry to `CHANGELOG.md` under `## Unreleased` in the same change, below `### Upgrade`, `### Added`, `### Changed`, or `### Fixed`. Leave out this pull request's number, because `ply releases` finds it. If the entry describes an earlier pull request, end it with that number, as in `(#129)`.
 - A new crate needs an entry in `scripts/check-layering.sh` that states which sibling crates it may depend on.
 - Every `## Step <label>: <title>` heading in a spec ends with its state: `(shipped)`, `(next)`, `(later)`, or `(dropped)`. When a step lands or its state changes, change the heading and the spec's row in the "Steps by spec" table of `docs/ROADMAP.md` in the same change. `scripts/check.sh` fails when they differ.
 - If you intentionally changed an anchored symbol and confirmed the doc still holds, update `.ply/anchors.lock` with `cargo run -q -p ply-cli -- ack`.

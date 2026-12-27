@@ -307,4 +307,92 @@ mod releases {
             .error(&["--file", secret.to_str().unwrap()])
             .contains("outside"));
     }
+
+    #[test]
+    fn a_heading_with_nothing_under_it_is_no_notes() {
+        let repo = Repo::new("bare");
+        let text = "## 1.0.0\n\n### Added\n\n## 0.9.0\n\n[12]: https://example.org\n";
+        repo.commit("CHANGELOG.md", text, "Start");
+        assert!(repo.error(&["1.0.0", "--notes"]).contains("no notes"));
+        assert!(repo.error(&["0.9.0", "--notes"]).contains("no notes"));
+        let both = repo.ply(&["--since", "0.1.0", "--notes"]);
+        assert_eq!(both.status.code(), Some(2));
+    }
+
+    #[test]
+    fn an_entry_keeps_its_author_when_the_changelog_moves() {
+        let repo = Repo::new("rename");
+        let body = "# History\n\nWhat changed in each version of this project.\n\n## 1.0.0\n\n";
+        repo.commit("HISTORY.md", &format!("{body}- One.\n"), "One (#1)");
+        let two = format!("{body}- Two.\n- One.\n");
+        repo.commit("HISTORY.md", &two, "Two (#2)");
+        repo.git(&["mv", "HISTORY.md", "CHANGELOG.md"]);
+        let three = format!("{body}- Three.\n- Two.\n- One.\n");
+        repo.commit("CHANGELOG.md", &three, "Rename it (#3)");
+        repo.git(&["mv", "CHANGELOG.md", "CHANGES.md"]);
+        repo.git(&["commit", "-q", "-m", "Again (#4)"]);
+        assert_eq!(credits(&repo.json(&[])), [Some(3), Some(2), Some(1)]);
+    }
+
+    fn credits(log: &Value) -> Vec<Option<u64>> {
+        (log["releases"][0]["entries"].as_array().unwrap().iter())
+            .map(|entry| entry["commit"]["pull_request"].as_u64())
+            .collect()
+    }
+
+    // Each of these made git print another patch, or none.
+    #[test]
+    fn a_persons_git_settings_do_not_change_the_log() {
+        let repo = history("settings");
+        repo.git(&["checkout", "-q", "-b", "topic"]);
+        let text = SECOND.replace("### Added\n\n", "### Added\n\n- Read a file.\n");
+        repo.commit("CHANGELOG.md", &text, "wip");
+        repo.git(&["checkout", "-q", "main"]);
+        repo.commit("b.txt", "b\n", "Another (#11)");
+        repo.git(&["merge", "-q", "topic", "-m", "Read a file (#12)"]);
+        let plain = repo.json(&[]);
+        assert_eq!(credits(&plain), [Some(12), Some(9)]);
+        repo.write(".git/info/attributes", "CHANGELOG.md -diff\n");
+        for (name, value) in [
+            ("log.diffMerges", "off"),
+            ("log.diffMerges", "combined"),
+            ("diff.orderFile", "missing"),
+            ("diff.noprefix", "true"),
+            ("diff.external", "false"),
+            ("color.ui", "always"),
+            ("log.showSignature", "true"),
+        ] {
+            repo.git(&["config", name, value]);
+            assert_eq!(repo.json(&[]), plain, "{name} {value}");
+            repo.git(&["config", "--unset", name]);
+        }
+    }
+
+    #[test]
+    fn a_partial_clone_stays_offline() {
+        let repo = history("partial");
+        repo.git(&["config", "uploadpack.allowFilter", "true"]);
+        let clone = Repo::empty("partial-clone");
+        let from = format!("file://{}", repo.0.display());
+        clone.git(&["clone", "-q", "--filter=blob:none", &from, "."]);
+        clone.git(&["remote", "set-url", "origin", "file:///nowhere"]);
+        let log = clone.json(&["0.2.0"]);
+        let release = &log["releases"][0];
+        assert_eq!(release["commits"], 3);
+        assert_eq!(release["without_entry"], Value::Null);
+        assert_eq!(credits(&log), [None, None]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_changelog_has_the_history_of_its_file() {
+        let repo = Repo::new("symlink");
+        repo.commit("docs/CHANGELOG.md", "## 1.0.0\n\n- One.\n", "One (#1)");
+        std::os::unix::fs::symlink("docs/CHANGELOG.md", repo.0.join("CHANGELOG.md")).unwrap();
+        repo.git(&["add", "-A"]);
+        repo.git(&["commit", "-q", "-m", "Link it (#2)"]);
+        let log = repo.json(&[]);
+        assert_eq!(log["changelog"], "docs/CHANGELOG.md");
+        assert_eq!(credits(&log), [Some(1)]);
+    }
 }

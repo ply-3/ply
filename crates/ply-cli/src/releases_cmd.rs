@@ -12,8 +12,8 @@ use std::process::ExitCode;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
 use ply_core::releases::{
-    compare_versions, is_version, release_log, ChangeKind, Commit, Edit, Entry, History,
-    HistoryState, Release, ReleaseLog, ReleaseState, Tag, CHANGELOG_NAMES,
+    compare_versions, is_version, release_log, with_links, ChangeKind, Commit, Edit, Entry,
+    History, HistoryState, Release, ReleaseLog, ReleaseState, Tag, CHANGELOG_NAMES,
 };
 use ply_core::{Authority, KnowledgeGraph, PlyConfig};
 use ply_ui::render::{render_markdown, RenderContext};
@@ -33,9 +33,9 @@ pub(super) struct ReleasesCommand {
     #[arg(long, value_name = "VERSION", conflicts_with = "version")]
     since: Option<String>,
     /// Print only the release's notes, as Markdown. Fails if it has none.
-    #[arg(long, requires = "version", conflicts_with = "json")]
+    #[arg(long, requires = "version", conflicts_with_all = ["json", "since"])]
     notes: bool,
-    /// The changelog, if it isn't in one of the usual places.
+    /// The changelog's path from the root, if it isn't in one of the usual places.
     #[arg(long, value_name = "PATH")]
     file: Option<String>,
     /// Emit machine-readable JSON.
@@ -72,7 +72,9 @@ pub(super) fn cmd_releases(root: &Path, args: ReleasesCommand) -> Result<ExitCod
 
     if args.notes {
         for release in &log.releases {
-            match release.notes.as_deref().filter(|notes| !notes.is_empty()) {
+            // A heading with nothing under it, such as "Added", says nothing.
+            let notes = (release.notes.as_deref()).filter(|_| !release.entries.is_empty());
+            match notes {
                 Some(notes) => println!("{notes}"),
                 None => bail!("{} has no notes in the changelog", release.name()),
             }
@@ -114,7 +116,8 @@ fn pick(log: &mut ReleaseLog, version: &str) -> Result<()> {
     Ok(())
 }
 
-/// The changelog's path from the root, and its text. A link that leads out of
+/// The changelog's path from the root, and its text. The path is where a link
+/// leads, because git keeps the file's history there. A link that leads out of
 /// the repository isn't read, because the log can end up on a public page.
 fn read_changelog(root: &Path, named: Option<&str>) -> Result<Option<(String, String)>> {
     let real_root = root.canonicalize()?;
@@ -128,13 +131,13 @@ fn read_changelog(root: &Path, named: Option<&str>) -> Result<Option<(String, St
         return Ok(None);
     };
     let real = (root.join(path).canonicalize()).with_context(|| format!("can't open `{path}`"))?;
-    if !real.starts_with(&real_root) {
+    let Ok(inside) = real.strip_prefix(&real_root) else {
         bail!("`{path}` is outside the repository");
-    }
+    };
     let bytes = fs::read(&real).with_context(|| format!("can't read `{path}`"))?;
     let text = String::from_utf8(bytes).map_err(|_| anyhow!("`{path}` isn't UTF-8 text"))?;
     let text = text.trim_start_matches('\u{FEFF}').replace("\r\n", "\n");
-    Ok(Some((path.replace('\\', "/"), text)))
+    Ok(Some((inside.to_string_lossy().replace('\\', "/"), text)))
 }
 
 fn is_spelled(root: &Path, rel: &str) -> bool {
@@ -151,7 +154,12 @@ fn is_spelled(root: &Path, rel: &str) -> bool {
 }
 
 fn git(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
-    let out = git_command(root).args(args).output().ok()?;
+    // In a partial clone, git would fetch what it lacks. This command stays
+    // offline and leaves out what it can't read.
+    let mut command = git_command(root);
+    let out = (command.env("GIT_NO_LAZY_FETCH", "1").args(args))
+        .output()
+        .ok()?;
     out.status.success().then_some(out.stdout)
 }
 
@@ -192,7 +200,12 @@ fn read_history(root: &Path, changelog: Option<&str>) -> Result<History> {
     .map(|out| commits(&out))
     .context("git couldn't read the history")?;
     if let Some(path) = changelog {
-        history.changelog_edits = read_edits(root, path)?;
+        history.changelog_edits = read_edits(root, path);
+        if history.changelog_edits.is_none() {
+            eprintln!("git couldn't read the changelog's history, so the log can't say which commit wrote an entry.");
+        }
+    } else {
+        history.changelog_edits = Some(Vec::new());
     }
     Ok(history)
 }
@@ -216,29 +229,84 @@ fn read_tags(root: &Path) -> Option<Vec<Tag>> {
     Some(tags)
 }
 
-/// What each commit on the branch did to the changelog, newest first. A merge
-/// is compared with its first parent, so an entry from a branch belongs to the
-/// merge, which names the pull request.
-fn read_edits(root: &Path, path: &str) -> Result<Vec<Edit>> {
-    let spec = format!(":(literal){path}");
+/// How many times the changelog can have had another name.
+const RENAMES: usize = 8;
+
+/// What each commit on the branch did to the changelog, newest first, also
+/// under the names that it had before.
+fn read_edits(root: &Path, path: &str) -> Option<Vec<Edit>> {
+    let mut edits: Vec<Edit> = Vec::new();
+    let mut from = "HEAD".to_string();
+    let mut path = path.to_string();
+    for _ in 0..=RENAMES {
+        let spec = format!(":(literal){path}");
+        edits.extend(patches(root, &["log", "--first-parent", &from], &[&spec])?);
+        // The oldest commit added the file, or moved it from another name.
+        let Some(oldest) = edits.last_mut() else {
+            break;
+        };
+        let parent = format!("{}^1", oldest.commit);
+        let Some(before) = old_name(root, &parent, &oldest.commit, &path) else {
+            break;
+        };
+        let specs = [spec, format!(":(literal){before}")];
+        let moved = patches(
+            root,
+            &["log", "-1", "--first-parent", "-M", &oldest.commit],
+            &[&specs[0], &specs[1]],
+        )?;
+        *oldest = moved.into_iter().next()?;
+        (from, path) = (parent, before);
+    }
+    Some(edits)
+}
+
+/// The name that `commit` moved to `path`, if it moved one there.
+fn old_name(root: &Path, parent: &str, commit: &str, path: &str) -> Option<String> {
     let args = [
-        "-c",
-        "log.showRoot=true",
-        "log",
-        "--no-show-signature",
-        "--first-parent",
+        "diff-tree",
+        "-r",
+        "-z",
+        "-M",
+        "-O/dev/null",
+        "--name-status",
+        "--diff-filter=R",
+        parent,
+        commit,
+    ];
+    let out = git(root, &args)?;
+    let text = String::from_utf8_lossy(&out);
+    let fields: Vec<&str> = text.split('\0').collect();
+    // `git -C` runs in the root, and the names start at the top of the work
+    // tree, which can be a folder above it.
+    let prefix = git(root, &["rev-parse", "--show-prefix"])?;
+    let prefix = String::from_utf8_lossy(&prefix).trim_end().to_string();
+    (fields.as_chunks::<3>().0.iter())
+        .find(|[_, _, new]| new.strip_prefix(prefix.as_str()) == Some(path))
+        .and_then(|[_, old, _]| old.strip_prefix(prefix.as_str()))
+        .map(str::to_string)
+}
+
+/// Runs a `git log` command for its patches. A merge is compared with its first
+/// parent, so an entry from a branch belongs to the merge, which names the pull
+/// request. The options undo what a person's settings change in the output.
+fn patches(root: &Path, command: &[&str], specs: &[&str]) -> Option<Vec<Edit>> {
+    let settings = ["-c", "log.showRoot=true", "-c", "log.diffMerges=separate"];
+    let format = [
         "-m",
         "--patch",
         "--unified=0",
+        "--text",
+        "-O/dev/null",
+        "--no-show-signature",
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
         "--format=commit %H",
         "--",
-        &spec,
     ];
-    let out = git(root, &args).context("git couldn't read the changelog's history")?;
-    Ok(parse_edits(&String::from_utf8_lossy(&out)))
+    let args = [&settings[..], command, &format[..], specs].concat();
+    Some(parse_edits(&String::from_utf8_lossy(&git(root, &args)?)))
 }
 
 /// Reads patches with no context lines. Each hunk says how many lines it
@@ -305,7 +373,7 @@ fn add_html(root: &Path, log: &mut ReleaseLog) -> Result<()> {
         authority: Authority::Advisory,
     };
     for entry in log.releases.iter_mut().flat_map(|r| &mut r.entries) {
-        entry.html = Some(render_markdown(&entry.text, &cx));
+        entry.html = Some(render_markdown(&with_links(&entry.text, &log.links), &cx));
     }
     Ok(())
 }
@@ -317,9 +385,13 @@ fn plural(n: usize, one: &str) -> String {
 fn show_heading(release: &Release) {
     let mut facts = vec![display(release.name())];
     facts.extend(release.date.as_deref().map(display));
+    facts.extend(release.yanked.then(|| "yanked".to_string()));
     match (release.state, &release.tag) {
         (_, Some(tag)) => facts.push(format!("tag {}", display(&tag.name))),
-        (ReleaseState::Untagged, None) => facts.push("no tag in this checkout".into()),
+        (ReleaseState::Untagged, None) => {
+            let name = display(release.name());
+            facts.push(format!("no tag `v{name}` or `{name}`"));
+        }
         _ => {}
     }
     if let (Some(commits), Some(previous)) = (release.commits, &release.previous_tag) {
@@ -381,10 +453,7 @@ fn show_list(log: &ReleaseLog) {
             None => {}
         }
         if let Some(quiet) = release.without_entry.as_deref().filter(|q| !q.is_empty()) {
-            println!(
-                "  {} left the changelog as it was",
-                plural(quiet.len(), "commit")
-            );
+            println!("  {} that no entry names", plural(quiet.len(), "commit"));
         }
     }
     if let Some(more) = log.releases.len().checked_sub(LISTED + 1) {
@@ -413,7 +482,7 @@ fn show_releases(log: &ReleaseLog, since: Option<&str>) {
         }
         let quiet = release.without_entry.as_deref().unwrap_or_default();
         if !quiet.is_empty() {
-            println!("\nCommits that left the changelog as it was");
+            println!("\nCommits that no entry names");
         }
         for commit in quiet {
             println!("  - {} ({})", display(&commit.subject), source(commit));

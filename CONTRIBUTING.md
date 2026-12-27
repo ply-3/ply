@@ -33,7 +33,7 @@ Use the [five principles in ADR-008](docs/adrs/008-founding-principle.md#five-pr
    scripts/check.sh
    ```
 
-5. If someone who runs Ply will notice the change, add an entry to `CHANGELOG.md` under `## Unreleased`, below `### Upgrade`, `### Added`, `### Changed`, or `### Fixed`. Start it with a few bold words that name the subject. Leave out the pull request's number, because `ply releases` finds it.
+5. If someone who runs Ply will notice the change, add an entry to `CHANGELOG.md` under `## Unreleased`, below `### Upgrade`, `### Added`, `### Changed`, or `### Fixed`. Start it with a few bold words that name the subject. Leave out your pull request's number, because `ply releases` finds it.
 6. Open a pull request against `main`. Ply comments on it with the docs that the change affects.
 
 A change to a doc in `docs/invariants/` needs a maintainer's approval, so ask in an issue first. [AGENTS.md](./AGENTS.md) lists the other rules of this repository. They apply to people and to coding agents.
@@ -42,7 +42,7 @@ A change to a doc in `docs/invariants/` needs a maintainer's approval, so ask in
 
 For maintainers. Publishing starts when you push the tag, so review everything before that.
 
-1. Run `cargo run -q -p ply-cli -- releases unreleased`. Read the commits that left the changelog as it was, and write an entry for each one that users will notice.
+1. Run `cargo run -q -p ply-cli -- releases unreleased`. Read the commits that no entry names, and write an entry for each one that users will notice. End it with the number of the pull request that made the change, as in `(#129)`, or the log names yours.
 2. In one pull request, rename `## Unreleased` to the version and the date, such as `## 0.4.0 (2026-12-30)`. Set the version in `Cargo.toml` and in the examples that `scripts/check-workflow-examples.sh` checks.
 3. After it merges, push the tag `v<version>`. The release workflow builds the archives, takes the notes from the changelog, and publishes the release. If the version has no notes, it stops before it publishes. Then the site at [ply3.dev/releases](https://ply3.dev/releases) updates without another step.
 
