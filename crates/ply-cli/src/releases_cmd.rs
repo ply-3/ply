@@ -72,8 +72,10 @@ pub(super) fn cmd_releases(root: &Path, args: ReleasesCommand) -> Result<ExitCod
 
     if args.notes {
         for release in &log.releases {
-            // A heading with nothing under it, such as "Added", says nothing.
-            let notes = (release.notes.as_deref()).filter(|_| !release.entries.is_empty());
+            // A heading with nothing under it, or with an empty bullet, says
+            // nothing.
+            let described = release.entries.iter().any(Entry::has_words);
+            let notes = release.notes.as_deref().filter(|_| described);
             match notes {
                 Some(notes) => println!("{notes}"),
                 None => bail!("{} has no entry in the changelog", release.name()),
@@ -311,6 +313,7 @@ fn read_patches(root: &Path, command: &[&str], specs: &[&str]) -> Option<Vec<Pat
         "-m",
         "--patch",
         "--unified=0",
+        "--inter-hunk-context=0",
         "--text",
         "-O/dev/null",
         "--no-show-signature",

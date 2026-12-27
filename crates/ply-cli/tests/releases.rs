@@ -315,6 +315,14 @@ mod releases {
         repo.commit("CHANGELOG.md", text, "Start");
         assert!(repo.error(&["1.0.0", "--notes"]).contains("no entry"));
         assert!(repo.error(&["0.9.0", "--notes"]).contains("no entry"));
+        for bullet in ["- ", "- <!-- write me -->", "- **\n\n---"] {
+            repo.write(
+                "CHANGELOG.md",
+                &format!("## 1.0.0\n\n### Added\n\n{bullet}\n"),
+            );
+            let error = repo.error(&["1.0.0", "--notes"]);
+            assert!(error.contains("no entry"), "{bullet}: {error}");
+        }
         let both = repo.ply(&["--since", "0.1.0", "--notes"]);
         assert_eq!(both.status.code(), Some(2));
     }
@@ -390,6 +398,23 @@ mod releases {
             assert_eq!(repo.json(&[]), plain, "{name} {value}");
             repo.git(&["config", "--unset", name]);
         }
+    }
+
+    // Git joins hunks that are this close, and prints the lines between them.
+    #[test]
+    fn joined_hunks_do_not_change_the_authors() {
+        let repo = Repo::new("hunks");
+        let one = "## 1.0.0\n\n- A.\n- B.\n- C.\n- D.\n- E.\n";
+        repo.commit("CHANGELOG.md", one, "One (#1)");
+        let two = one.replace("A.", "A two.").replace("C.", "C two.");
+        repo.commit("CHANGELOG.md", &two, "Two (#2)");
+        let three = two
+            .replace("- D.", "- D three.")
+            .replace("- B.", "- B three.");
+        repo.commit("CHANGELOG.md", &three, "Three (#3)");
+        repo.git(&["config", "diff.interHunkContext", "5"]);
+        let expected = [Some(2), Some(3), Some(2), Some(3), Some(1)];
+        assert_eq!(credits(&repo.json(&[])), expected);
     }
 
     #[test]

@@ -176,6 +176,17 @@ pub struct Entry {
     pub commit: Option<Commit>,
 }
 
+impl Entry {
+    /// Whether a reader sees any word in it. An empty bullet, or one that holds
+    /// only a comment, says nothing.
+    pub fn has_words(&self) -> bool {
+        Parser::new_ext(&self.text, MARKDOWN_OPTIONS).any(|event| match event {
+            Event::Text(words) | Event::Code(words) => words.chars().any(char::is_alphanumeric),
+            _ => false,
+        })
+    }
+}
+
 /// The headings of [Keep a Changelog](https://keepachangelog.com), and
 /// `Upgrade` for what a person must do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
@@ -504,13 +515,23 @@ fn last_group(text: &str) -> Option<(&str, &str)> {
 }
 
 /// Every number that a text writes as `#12` or in the address of a pull
-/// request.
+/// request. A number that is part of something else names no pull request of
+/// this repository: `other/lib#12`, the address `setup.md#12-notes`, the color
+/// `#12ab00`, or the character `&#12;`.
 fn pull_requests_in(text: &str) -> impl Iterator<Item = u64> + '_ {
-    (text.split('#').skip(1))
-        .chain(text.split("/pull/").skip(1))
-        .filter_map(|rest| {
-            let end = rest.find(|c: char| !c.is_ascii_digit());
-            rest[..end.unwrap_or(rest.len())].parse().ok()
+    let word = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-');
+    let alone = move |at: usize| {
+        let before = &text[..at];
+        !before.ends_with("](") && !before.ends_with(|c| word(c) || matches!(c, '&' | '/'))
+    };
+    (text.match_indices('#').filter(move |(at, _)| alone(*at)))
+        .chain(text.match_indices("/pull/"))
+        .filter_map(move |(at, mark)| {
+            let rest = &text[at + mark.len()..];
+            let digits = rest.trim_start_matches(|c: char| c.is_ascii_digit());
+            let more = digits.starts_with(|c: char| c.is_ascii_alphanumeric() || c == '_');
+            let number = &rest[..rest.len() - digits.len()];
+            (!more).then(|| number.parse().ok()).flatten()
         })
 }
 
@@ -1334,6 +1355,25 @@ First.
         assert_eq!(release.entries[1].text, "An issue. (#99)");
         assert_eq!(release.commits, Some(2));
         assert_eq!(release.without_entry.as_deref(), Some(&[][..]));
+    }
+
+    #[test]
+    fn a_number_inside_something_else_names_no_pull_request() {
+        let named = |text: &str| -> Vec<u64> { pull_requests_in(text).collect() };
+        for text in [
+            "other/lib#5",
+            "[a](x.md#5-setup)",
+            "[a](#5)",
+            "[a](docs/#5)",
+            "#5a9a9a",
+            "&#5;",
+            "#",
+        ] {
+            assert!(named(text).is_empty(), "{text}");
+        }
+        assert_eq!(named("(#5, #6)"), [5, 6]);
+        assert_eq!(named("#5. See **#6**"), [5, 6]);
+        assert_eq!(named("[a](https://example.org/pull/7/files)"), [7]);
     }
 
     #[test]
