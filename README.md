@@ -183,6 +183,7 @@ Drift is per symbol. Ply hashes each anchored symbol's own text and doesn't foll
 | `ply ack [DOC_ID...]` | Records the current docs and code in the lock, for the whole repository or for the named docs. `--dry-run` shows what it would record. |
 | `ply diff <base>` | Shows unacknowledged drift and lock changes since a git ref, each doc that the change retires, and each setting in `ply.toml` that checks less than it did there. `--format` takes `text`, `markdown`, or `json`, and the JSON pairs each doc section with the code diff. `--summary-out <file>` writes the full job summary, and `--fail-on` exits with code 3 when findings reach a threshold. |
 | `ply search <query>` | Finds sections by text, with file lines, excerpts, status, authority, and evidence. [Search options](#search-existing-docs). |
+| `ply releases [version]` | Shows the running log of releases, from the changelog and the git tags. `--since <version>` shows what an upgrade brings, and `--notes` prints one version's notes. [Keep a log of releases](#keep-a-log-of-releases). |
 | `ply context --for <file>...` | Prints the docs that govern the files, ranked by authority and status, inside the `--budget` token limit. `--change <path>` puts the docs of one change, such as `openspec/changes/add-mfa`, ahead of the other current docs. `--json` prints the bundle as JSON. |
 | `ply graph` | Prints the doc-to-symbol graph. |
 | `ply hover <symbol>` | Lists the docs bound to a symbol: the card that `ply lsp` shows on hover. |
@@ -348,6 +349,30 @@ symbols(path="crates/ply-cli/src", name="cmd_*", kind=fn)
 ````
 
 Four views exist: `symbols`, `schema`, `coverage`, and `drift`. A generated region is plain Markdown in git, so it stays readable after Ply is removed. Ply leaves the region out of a binding doc's text hash, and the region produces no anchors. Edit the query, never the region. In a binding doc, `ply check` warns when a region differs from its query's result, and the fix is `ply render`. To keep regions in every doc current, run `ply render --check` in CI. Caller, callee, and dependency views aren't available, because Tree-sitter gives no name resolution. For the query grammar, see the [generated views spec](./docs/specs/v0.4.x-generated-views.md).
+
+---
+
+## Keep a log of releases
+
+`ply releases` joins two records that you already have: the changelog, where people say what a change means, and git, which knows the rest. It needs no setup, no network, and no `ply.toml`:
+
+```sh
+ply releases                    # every version, with counts
+ply releases unreleased         # what is merged and not released yet
+ply releases --since 0.2.0      # what changed after the version that you run
+ply releases 0.3.0 --notes      # one version's notes, for a GitHub release
+```
+
+For each version, the log shows the following:
+
+- **Its entries**, by the headings of [Keep a Changelog](https://keepachangelog.com): Added, Changed, Deprecated, Removed, Fixed, and Security. Ply also reads Upgrade, for what a person must do, and headings that release tools write, such as Bug Fixes. Under any other heading, an entry has no type and keeps the heading's words.
+- **The commit and the pull request that wrote each entry.** Nobody types them: they come from the changelog's history. If a later commit reworded the entry, the log names that one.
+- **The commits that left the changelog as it was.** Before a release, read this list for a change that users should hear about.
+- **Whether the version has a tag.** A tag without a section in the changelog is in the log too, so a repository that has only tags gets a log.
+
+Ply reads `CHANGELOG.md`, `CHANGES.md`, `HISTORY.md`, or `RELEASES.md` at the root, or `docs/CHANGELOG.md`. For another file, use `--file <path>`. A version heading looks like `## 1.2.0`, `## v1.2.0 (2026-12-19)`, or `## [1.2.0] - 2026-12-19`, and its tag is `1.2.0` or `v1.2.0`. Tags for one package of several, such as `parser-v1.2.0`, aren't read. In a shallow clone, Ply says so and gives no counts, commits, or missing tags.
+
+`ply releases --json` prints the log for your own page, and `--html` adds each entry as HTML that is safe to insert. The fields can change until a contract freezes them. This repository publishes its log that way, at [ply3.dev/releases](https://ply3.dev/releases), and [its release workflow](./.github/workflows/release.yml) uses `--notes`, so a tag without notes publishes nothing.
 
 ---
 
@@ -519,7 +544,7 @@ The [Roadmap tab](https://ply-3.github.io/ply/docs/#/roadmap) of the docs site s
 
 ## Contribute
 
-To report a bug or send a change, see [CONTRIBUTING.md](./CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](./SECURITY.md). [CHANGELOG.md](./CHANGELOG.md) lists what changed.
+To report a bug or send a change, see [CONTRIBUTING.md](./CONTRIBUTING.md). To report a vulnerability, see [SECURITY.md](./SECURITY.md). [The releases page](https://ply3.dev/releases) shows what changed in each version, from [CHANGELOG.md](./CHANGELOG.md).
 
 ---
 

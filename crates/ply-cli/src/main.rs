@@ -38,6 +38,7 @@ use ply_core::verify::{HASH_RULES_CHANGED, UNCLASSIFIED_DRIFT};
 mod base_files;
 mod mcp_cmd;
 mod overview;
+mod releases_cmd;
 mod render_cmd;
 mod search_cmd;
 
@@ -173,6 +174,8 @@ enum Commands {
     },
     /// Find Markdown sections by text, including docs with no link to code.
     Search(search_cmd::SearchCommand),
+    /// Show the running log of releases, from the changelog and git tags.
+    Releases(releases_cmd::ReleasesCommand),
     /// Inspect the repository's document-to-symbol knowledge graph.
     Graph {
         #[arg(long)]
@@ -320,6 +323,7 @@ fn run() -> Result<ExitCode> {
             json,
         } => cmd_context(&root, &paths, budget, change.as_deref(), json),
         Commands::Search(args) => search_cmd::cmd_search(&root, args),
+        Commands::Releases(args) => releases_cmd::cmd_releases(&root, args),
         Commands::Graph { json } => cmd_graph(&root, json),
         Commands::Manifest => cmd_manifest(&root),
         Commands::Hover { symbol } => cmd_hover(&root, &symbol),

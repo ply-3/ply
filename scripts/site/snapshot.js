@@ -20,6 +20,31 @@ function selection(row, at) {
   fields(row, at, 'number', ['approx_tokens']);
 }
 
+function commit(row, at) {
+  fields(row, at, 'string', ['commit', 'date', 'subject']);
+  if (row.pull_request !== null) fields(row, at, 'number', ['pull_request']);
+}
+
+// What `ply releases --json --html` prints. A reader decides from `state` and
+// `history` whether a missing tag or count means anything, so both must be there.
+function releaseLog(log, at) {
+  assert.equal(log?.schema_version, 1, `${at}.schema_version`);
+  assert.ok(['complete', 'shallow', 'none'].includes(log.history), `${at}.history`);
+  rows(log.releases, `${at}.releases`, (release, where) => {
+    assert.ok(['unreleased', 'tagged', 'untagged', 'unknown'].includes(release.state), `${where}.state`);
+    assert.equal(release.version === null, release.state === 'unreleased', `${where}.version`);
+    if (release.version !== null) fields(release, where, 'string', ['version']);
+    if (release.tag !== null) fields(release.tag, `${where}.tag`, 'string', ['name', 'commit', 'date']);
+    rows(release.entries, `${where}.entries`, (entry, line) => {
+      fields(entry, line, 'string', ['text', 'html']);
+      fields(entry, line, 'number', ['line']);
+      fields(entry, line, 'boolean', ['item']);
+      if (entry.commit !== null) commit(entry.commit, `${line}.commit`);
+    });
+    if (release.without_entry !== null) rows(release.without_entry, `${where}.without_entry`, commit);
+  });
+}
+
 function readSite(script) {
   const match = /^window\.PLY_SITE = (\{.*\});$/s.exec(script.trim());
   assert.ok(match, 'site-data.js must contain only the window.PLY_SITE assignment');
@@ -55,6 +80,7 @@ function readSite(script) {
     });
     rows(file.omitted, `${at}.omitted`, selection);
   });
+  releaseLog(data.releases, 'releases');
   return data;
 }
 

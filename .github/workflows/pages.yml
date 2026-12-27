@@ -3,10 +3,16 @@ name: Deploy Pages (homepage redirect and docs site)
 # Serves the redirect at the site root and Ply's docs site at /docs/.
 # scripts/site/build-docs.js runs `ply build` and `ply context` against this
 # repository, and the site names the commit it was built from, so every push
-# to main redeploys it.
+# to main redeploys it. The site also has the log of releases from
+# `ply releases`, so a finished release redeploys it too: a tag that is pushed
+# after its commit would otherwise show at the next push to main. That run
+# builds main, not the tag.
 on:
   push:
     branches: [main]
+  workflow_run:
+    workflows: [Release]
+    types: [completed]
   workflow_dispatch:
 
 permissions: {}
@@ -17,6 +23,8 @@ concurrency:
 
 jobs:
   build:
+    # A run of Release by hand builds archives and publishes nothing.
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.event == 'push'
     permissions:
       contents: read
     runs-on: ubuntu-latest
@@ -26,7 +34,7 @@ jobs:
           persist-credentials: false
           # Full history, for the docs site's Ledger tab (PR #28): it reads
           # every commit of .ply/anchors.lock, so a shallow clone can't
-          # build it.
+          # build it. The log of releases needs every commit and tag too.
           fetch-depth: 0
       - name: Read pinned toolchain
         id: toolchain
