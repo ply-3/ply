@@ -18,7 +18,7 @@ use std::env;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
-use std::process::{Command, ExitCode};
+use std::process::ExitCode;
 use std::time::Instant;
 
 use anyhow::{anyhow, bail, Context, Result};
@@ -45,10 +45,10 @@ mod search_cmd;
 use base_files::{BaseReader, BaseSources};
 
 use ply_core::{
-    build_lock, build_pr_report, build_scoped_lock, diff_locks, extract_doc_section,
+    build_lock, build_pr_report, build_scoped_lock, diff_locks, extract_doc_section, git_command,
     init_code_roots, load_lock, other_source_folders, parse_document_str, parse_document_str_with,
     parse_document_with, parse_lock_skipping_duplicates, render_job_summary_markdown,
-    render_pr_markdown_with, retired_docs, unified_diff, unified_diff_paths, verify,
+    render_pr_markdown_with, retired_docs, unified_diff, unified_diff_paths, verify, write_atomic,
     write_lock_atomic, AnchorKind, ChangedFiles, CompiledContext, Diagnostic, DriftEvidence,
     DriftStatus, DuplicateRecord, Evidence, FailOn, KnowledgeGraph, Links, Lock, LockDiff,
     LockState, PlyConfig, PrReport, RenderOptions, RuleEdit, Severity, LINKS_PATH, LOCK_PATH,
@@ -352,7 +352,10 @@ fn cmd_init(root: &Path) -> Result<ExitCode> {
         let preset_roots = cfg.unlisted_preset_roots(root);
         cfg.project.docs.extend(preset_roots.iter().cloned());
         let rendered = toml::to_string_pretty(&cfg)?;
-        fs::write(&cfg_path, rendered)?;
+        // `exists` is false for a link to nothing. Writing through one that the
+        // repository ships would create a file anywhere on the machine.
+        write_atomic(root, Path::new("ply.toml"), rendered.as_bytes())
+            .with_context(|| format!("failed to write {}", cfg_path.display()))?;
         println!("created {}", cfg_path.display());
         println!("code roots: {} ({reason})", cfg.project.code.join(", "));
         if !preset_roots.is_empty() {
@@ -633,12 +636,6 @@ fn print_lock_diff(diff: &LockDiff, kg: &KnowledgeGraph) {
     for (doc, anchor) in &diff.anchors_added {
         println!("  anchor added:           {doc} <-> {anchor}{}", tag(doc));
     }
-}
-
-fn git_command(root: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).env("GIT_TERMINAL_PROMPT", "0");
-    cmd
 }
 
 /// Validates a user- or CI-provided git revision name before passing it to git,
@@ -2027,6 +2024,8 @@ fn cmd_build(root: &Path, out: &Path, code_pages: bool) -> Result<ExitCode> {
 
 #[cfg(test)]
 mod tests {
+    use std::process::Command;
+
     use ply_core::render_pr_markdown;
 
     use super::*;
@@ -3361,6 +3360,20 @@ mod tests {
         let second = fs::read_to_string(root.join("ply.toml")).unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(second, "[project]\nname = \"custom\"\n");
+    }
+
+    /// `exists` is false for a link to nothing, so `ply init` in a repository
+    /// that ships one goes on to write the file.
+    #[cfg(unix)]
+    #[test]
+    fn cmd_init_writes_nothing_through_a_link_out_of_the_repository() {
+        let root = init_fixture_repo("init-link");
+        let outside = root.with_extension("outside.toml");
+        fs::remove_file(root.join("ply.toml")).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("ply.toml")).unwrap();
+        let _ = cmd_init(&root);
+        assert!(!outside.exists(), "ply init wrote {}", outside.display());
+        fs::remove_dir_all(&root).unwrap();
     }
 
     /// `ply init` lists the doc roots in `ply.toml`, and a listed `docs` is

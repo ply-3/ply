@@ -267,6 +267,29 @@ else
   bad "p1c: rc=$rc gf=$gf $out"
 fi
 
+# A file name can hold a line break and a workflow command. Every line that comes
+# from the pull request must print while the runner has commands turned off.
+git -C "$FIX" checkout -q -b names
+printf -- '---\nid: [broken\n---\n' >"$FIX/docs/a
+::error::from-a-name.md"
+printf -- '---\nid: adr/title\nkind: adr\nstatus: active\n---\n\n# ##[error]from-a-title\n\n[[sym:charge]] is described here in words.\n' >"$FIX/docs/title.md"
+live() {
+  # Prints the lines that the runner would read for commands.
+  awk '/^::stop-commands::/ { off = "::" substr($0, 18) "::"; next } off != "" { if ($0 == off) off = ""; next } { print }'
+}
+fresh_env p1n; export PLY_BASE=main PLY_WORKDIR=$FIX
+out=$(sh "$REPORT" 2>/dev/null); rc=$?
+rm "$FIX/docs/a
+::error::from-a-name.md"
+out2=$(sh "$REPORT" 2>/dev/null); rc2=$?
+if [ $rc -ne 0 ] && echo "$out" | grep -q "from-a-name" && [ $rc2 -eq 0 ] && echo "$out2" | grep -q "from-a-title" \
+  && ! printf '%s\n%s\n' "$out" "$out2" | live | grep -q "from-a-"; then
+  ok "text from the pull request prints with workflow commands off"
+else
+  bad "workflow commands: rc=$rc rc2=$rc2 $out $out2"
+fi
+rm "$FIX/docs/title.md"; git -C "$FIX" checkout -q feature
+
 fresh_env p1d; export PLY_BASE=main PLY_WORKDIR=$FIX PLY_FAIL_ON=bogus
 out=$(sh "$REPORT" 2>&1); rc=$?
 [ $rc -ne 0 ] && echo "$out" | grep -q "fail-on must be" && ok "unknown fail-on fails loud" || bad "p1d: rc=$rc $out"

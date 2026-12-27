@@ -37,6 +37,7 @@ use sha2::{Digest, Sha256};
 
 use crate::graph::KnowledgeGraph;
 use crate::model::{Anchor, AnchorKind, Document, Evidence};
+use crate::own_file::read_own_file;
 use crate::rules::{HashRules, Standing};
 
 pub const LOCK_PATH: &str = ".ply/anchors.lock";
@@ -364,13 +365,11 @@ fn take_duplicates<R>(
 }
 
 pub fn load_lock(repo_root: &Path) -> Result<LockState> {
-    let path = repo_root.join(LOCK_PATH);
-    if !path.exists() {
+    let Some(raw) = read_own_file(repo_root, LOCK_PATH)? else {
         return Ok(LockState::Missing);
-    }
-    let raw =
-        fs::read_to_string(&path).with_context(|| format!("failed to read {}", path.display()))?;
-    parse_lock(&raw).with_context(|| format!("failed to parse {}", path.display()))
+    };
+    parse_lock(&raw)
+        .with_context(|| format!("failed to parse {}", repo_root.join(LOCK_PATH).display()))
 }
 
 /// The lock key for an anchor, or `None` for anchor kinds that are not locked.

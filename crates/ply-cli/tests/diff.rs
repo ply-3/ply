@@ -722,4 +722,48 @@ mod diff {
             assert!(stdout.contains("W_NO_LOCK"), "{name}: {stdout}");
         }
     }
+
+    /// A clone of a hostile repository holds what it committed. Git takes a
+    /// folder with `HEAD`, `objects`, and `refs` for a repository, and runs the
+    /// commands that the `config` next to them names.
+    #[cfg(unix)]
+    #[test]
+    fn a_repository_committed_as_plain_files_runs_no_command() {
+        let root = repo("planted", &[]);
+        let marker = root.join("marker");
+        write(&root, "sub/ply.toml", CONFIG);
+        write(&root, "sub/src/lib.rs", "pub fn charge() {}\n");
+        let sub = root.join("sub");
+        init(&sub);
+        commit(&sub);
+        let command = format!("touch {}; false", marker.display());
+        git(&sub, &["config", "core.worktree", "."]);
+        git(&sub, &["config", "core.fsmonitor", &command]);
+        for name in ["HEAD", "config", "objects", "refs"] {
+            fs::rename(sub.join(".git").join(name), sub.join(name)).unwrap();
+        }
+        fs::remove_dir_all(sub.join(".git")).unwrap();
+
+        // Git alone falls for it, or this test shows nothing.
+        let _ = Command::new("git")
+            .args(["-c", "safe.bareRepository=all", "-C"])
+            .arg(&sub)
+            .args(["status"])
+            .output()
+            .unwrap();
+        assert!(marker.exists(), "the planted repository doesn't work");
+        fs::remove_file(&marker).unwrap();
+
+        for args in [["diff", "main"], ["diff", "HEAD"]] {
+            let out = Command::new(env!("CARGO_BIN_EXE_ply"))
+                .args(args)
+                .arg("--root")
+                .arg(&sub)
+                .output()
+                .unwrap();
+            assert!(!marker.exists(), "{args:?} ran the planted command");
+            assert!(!out.status.success(), "{args:?}");
+        }
+        fs::remove_dir_all(&root).unwrap();
+    }
 }

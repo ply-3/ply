@@ -2020,6 +2020,13 @@ mod tests {
         let repo = TempRepo::new("outside_repo");
         repo.write("src/real.py", b"def inside():\n    return 3\n");
         repo.write("shared/util.py", b"def shared_util():\n    return 4\n");
+        outside.write("Cargo.toml", b"[package]\nname = \"outside\"\n");
+        repo.write("src/rust/src/lib.rs", b"pub fn charge() {}\n");
+        symlink(
+            outside.0.join("Cargo.toml"),
+            repo.0.join("src/rust/Cargo.toml"),
+        )
+        .unwrap();
         symlink(outside.0.join("secret.py"), repo.0.join("src/leak.py")).unwrap();
         symlink(repo.0.join("shared/util.py"), repo.0.join("src/util.py")).unwrap();
         symlink(outside.0.join("lib"), repo.0.join("linked_root")).unwrap();
@@ -2029,7 +2036,14 @@ mod tests {
         let idx = SymbolIndex::build_with(&repo.0, &roots, &IndexOptions::default()).unwrap();
         let mut names: Vec<&str> = idx.symbols().iter().map(|s| s.fqn.as_str()).collect();
         names.sort_unstable();
-        assert_eq!(names, ["src::real::inside", "src::util::shared_util"]);
+        assert_eq!(
+            names,
+            [
+                "rust::src::charge",
+                "src::real::inside",
+                "src::util::shared_util"
+            ]
+        );
         let mut skipped: Vec<(String, &str)> = idx
             .unreadable_files()
             .iter()

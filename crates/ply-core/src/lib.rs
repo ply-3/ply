@@ -3,11 +3,13 @@ mod bundle;
 pub mod code_roots;
 pub mod config;
 pub mod config_diff;
+pub mod git;
 pub mod graph;
 pub mod links;
 pub mod lock;
 pub mod model;
 pub mod overview;
+mod own_file;
 pub mod pages;
 pub mod parser;
 pub mod query;
@@ -28,6 +30,7 @@ pub use atomic_write::{lock_checkout, write_atomic};
 pub use bundle::why as format_relevance;
 pub use code_roots::{init_code_roots, other_source_folders, root_source_files};
 pub use config::PlyConfig;
+pub use git::git_command;
 pub use graph::{
     ChangeSelection, CompiledContext, ContextSlice, Coverage, KnowledgeGraph, OmittedDoc,
     Relevance, RelevanceOrigin, SliceSection, TargetCoverage,
