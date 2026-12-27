@@ -1,5 +1,4 @@
 use std::collections::BTreeMap;
-use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result};
@@ -7,6 +6,7 @@ use ply_ast::path_matches;
 use serde::{Deserialize, Serialize};
 
 use crate::config_diff::plain_root;
+use crate::own_file::read_own_file;
 use crate::sources::{Preset, SourcesConfig};
 
 // Every section rejects keys it doesn't know. A misspelled key such as
@@ -192,8 +192,7 @@ fn default_always_kinds() -> Vec<String> {
 impl PlyConfig {
     /// Loads `ply.toml` if present, or falls back to zero-ceremony defaults.
     pub fn load_or_default(repo_root: &Path) -> Result<Self> {
-        let path = repo_root.join("ply.toml");
-        if !path.exists() {
+        let Some(raw) = read_own_file(repo_root, "ply.toml")? else {
             let mut cfg = Self::default();
             if let Some(name) = repo_root
                 .file_name()
@@ -209,11 +208,9 @@ impl PlyConfig {
                 cfg.project.name = name;
             }
             return Ok(cfg);
-        }
-        let raw = fs::read_to_string(&path)
-            .with_context(|| format!("failed to read {}", path.display()))?;
-        let cfg: Self =
-            toml::from_str(&raw).with_context(|| format!("failed to parse {}", path.display()))?;
+        };
+        let cfg: Self = toml::from_str(&raw)
+            .with_context(|| format!("failed to parse {}", repo_root.join("ply.toml").display()))?;
         Ok(cfg)
     }
 
@@ -305,6 +302,8 @@ impl PlyConfig {
 
 #[cfg(test)]
 mod tests {
+    use std::fs;
+
     use super::*;
 
     /// Guarantee 1 of `inv/zero-ceremony`: a repo with no `ply.toml` works,

@@ -125,9 +125,19 @@ if [ -n "$summary_url" ]; then
   set -- "$@" --summary-url "$summary_url"
 fi
 
+# The report and ply's messages hold text from the pull request, such as file
+# names. The runner reads a step's output for workflow commands, so turn them
+# off while that text prints. Only the token turns them on again. Standard error
+# joins standard output, because the runner reads the two separately and could
+# see a message before the line that turns commands off.
+token=$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')
+[ "${#token}" -eq 32 ] || fail "Can't read a random token from /dev/urandom."
+
 gate_failed=false
 rc=0
-ply "$@" >"$report" || rc=$?
+echo "::stop-commands::$token"
+ply "$@" 2>&1 >"$report" || rc=$?
+echo "::$token::"
 if [ "$rc" -ne 0 ]; then
   # Exit code 3 is reserved for `--fail-on` policy gates after both Markdown
   # files were written cleanly. Any other non-zero exit (1 runtime error, 2 CLI
@@ -156,4 +166,7 @@ cat "$summary" >>"${GITHUB_STEP_SUMMARY:?GITHUB_STEP_SUMMARY is required}"
   printf 'is-clean=%s\n' "$is_clean"
   printf 'gate-failed=%s\n' "$gate_failed"
 } >>"${GITHUB_OUTPUT:?GITHUB_OUTPUT is required}"
+echo "::stop-commands::$token"
 cat "$report"
+echo
+echo "::$token::"

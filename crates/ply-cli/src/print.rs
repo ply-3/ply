@@ -41,8 +41,32 @@ pub fn stdout(text: Arguments) {
     write(io::stdout().lock(), "stdout", text);
 }
 
+/// Prints a diagnostic or an error. They name files, IDs, and headings of a
+/// repository that Ply doesn't trust.
 pub fn stderr(text: Arguments) {
-    write(io::stderr().lock(), "stderr", text);
+    let text = plain(&text.to_string());
+    write(io::stderr().lock(), "stderr", format_args!("{text}"));
+}
+
+/// `text` as text only. A file name can hold a line break or an escape code.
+/// GitHub Actions runs a line of a job's log that starts with `::`, or one
+/// that holds `##[`, as a workflow command, and a terminal runs escape codes.
+fn plain(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        let start = line.len() - line.trim_start().len();
+        let (indent, rest) = line.split_at(start);
+        out.push_str(indent);
+        if let Some(rest) = rest.strip_prefix("::") {
+            out.push_str(": :");
+            out.push_str(rest);
+        } else {
+            out.push_str(rest);
+        }
+    }
+    let out = out.replace("##[", "# #[");
+    let control = |c: char| c.is_control() && !matches!(c, '\n' | '\t');
+    out.replace(control, "\u{FFFD}")
 }
 
 fn write(mut stream: impl Write, name: &str, text: Arguments) {
@@ -53,5 +77,24 @@ fn write(mut stream: impl Write, name: &str, text: Arguments) {
             panic!("failed printing to {name}: {err}")
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::plain;
+
+    /// The runner trims a line before it looks for `::`, and finds `##[`
+    /// anywhere in it. What Ply prints itself must stay as it is.
+    #[test]
+    fn repository_text_on_stderr_is_no_command() {
+        assert_eq!(
+            plain("  --> docs/a\n ::add-mask::x.md:3\n"),
+            "  --> docs/a\n : :add-mask::x.md:3\n"
+        );
+        assert_eq!(plain("docs/##[error]x.md"), "docs/# #[error]x.md");
+        assert_eq!(plain("a\u{1b}[2Jb\rc"), "a\u{FFFD}[2Jb\u{FFFD}c");
+        let own = "error[E_X]: `a::b` is gone\n  --> docs/a.md:3\n\thelp: run `ply ack`\n";
+        assert_eq!(plain(own), own);
     }
 }

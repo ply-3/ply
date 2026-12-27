@@ -15,7 +15,6 @@
 
 use std::borrow::Cow;
 use std::collections::HashMap;
-use std::fs;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -468,6 +467,7 @@ fn hash_text(src: &[u8], ranges: &[Range<usize>]) -> String {
 /// Reads package manifests, such as `Cargo.toml`, and caches what it finds.
 pub struct Manifests<'r> {
     repo_root: &'r Path,
+    canonical_root: Option<PathBuf>,
     /// `(directory, manifest file name)` to the value read from that manifest.
     cache: HashMap<(PathBuf, &'static str), Option<String>>,
 }
@@ -476,6 +476,7 @@ impl<'r> Manifests<'r> {
     pub(crate) fn new(repo_root: &'r Path) -> Self {
         Self {
             repo_root,
+            canonical_root: repo_root.canonicalize().ok(),
             cache: HashMap::new(),
         }
     }
@@ -494,12 +495,18 @@ impl<'r> Manifests<'r> {
         let mut dir = rel.parent().map(Path::to_path_buf).unwrap_or_default();
         loop {
             let root = self.repo_root;
+            let canonical_root = self.canonical_root.as_deref();
             let value = self
                 .cache
                 .entry((dir.clone(), file_name))
                 .or_insert_with(|| {
-                    fs::read_to_string(root.join(&dir).join(file_name))
-                        .ok()
+                    let file = root.join(&dir).join(file_name);
+                    // A link can lead out of the repository, also to a device
+                    // that never ends.
+                    let ours = canonical_root.is_some_and(|root| crate::is_within(root, &file));
+                    (ours && file.is_file())
+                        .then(|| crate::read_source(&file).ok())
+                        .flatten()
                         .and_then(|raw| read(&raw))
                 });
             if let Some(value) = value {

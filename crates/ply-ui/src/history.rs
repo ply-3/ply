@@ -9,11 +9,10 @@
 //! depth matches, Ply says so instead of guessing.
 
 use std::path::Path;
-use std::process::Command;
 
 use ply_ast::{Resolution, SymbolIndex};
 use ply_core::lock::resolve_anchor;
-use ply_core::{file_content_hash, Anchor, BindRecord, FileRecord};
+use ply_core::{file_content_hash, git_command, Anchor, BindRecord, FileRecord};
 
 /// The outcome of a search for the acknowledged version.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -119,12 +118,6 @@ fn search(
         }
     }
     AckSearch::NotFound { searched }
-}
-
-fn git_command(root: &Path) -> Command {
-    let mut cmd = Command::new("git");
-    cmd.arg("-C").arg(root).env("GIT_TERMINAL_PROMPT", "0");
-    cmd
 }
 
 /// The commits that changed `rel`, newest first, each with the file's path at

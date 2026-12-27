@@ -24,6 +24,7 @@ use walkdir::WalkDir;
 use crate::config_diff::plain_root;
 use crate::graph::{is_skipped_doc_dir_name, KnowledgeGraph};
 use crate::model::Document;
+use crate::own_file::read_own_file;
 use crate::parser::DocOutline;
 use crate::report::join_english;
 use crate::sources::{glob_matches, validate_glob};
@@ -129,12 +130,9 @@ impl Links {
     /// A file that can't be read or that [`Links::parse`] refuses is an
     /// error. Ignoring it would drop every link without a word.
     pub fn load(repo_root: &Path) -> Result<Self> {
-        let path = repo_root.join(LINKS_PATH);
-        if !path.exists() {
+        let Some(raw) = read_own_file(repo_root, LINKS_PATH)? else {
             return Ok(Self::default());
-        }
-        let raw =
-            fs::read_to_string(&path).with_context(|| format!("failed to read {LINKS_PATH}"))?;
+        };
         Self::parse(&raw).with_context(|| format!("failed to parse {LINKS_PATH}"))
     }
 
