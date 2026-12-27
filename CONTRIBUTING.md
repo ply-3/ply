@@ -44,7 +44,7 @@ For maintainers. Publishing starts when you push the tag, so review everything b
 
 1. Run `cargo run -q -p ply-cli -- releases unreleased`. Read the commits that no entry names, and write an entry for each one that users will notice. End it with the number of the pull request that made the change, as in `(#129)`, or the log names yours.
 2. In one pull request, rename `## Unreleased` to the version and the date, such as `## 0.4.0 (2026-12-30)`. Set the version in `Cargo.toml` and in the examples that `scripts/check-workflow-examples.sh` checks.
-3. After it merges, push the tag `v<version>`. The release workflow builds the archives, takes the notes from the changelog, and publishes the release. If the version has no notes, it stops before it publishes. Then the site at [ply3.dev/releases](https://ply3.dev/releases) updates without another step.
+3. After it merges, push the tag `v<version>`. The release workflow builds the archives, takes the notes from the changelog, and publishes the release. If the version has no entry, it stops before it publishes. Then the site at [ply3.dev/releases](https://ply3.dev/releases) updates without another step.
 
 ## License
 

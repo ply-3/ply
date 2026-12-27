@@ -173,7 +173,7 @@ mod releases {
         repo.git(&["tag", "v0.3.0"]);
         assert!(repo
             .error(&["0.3.0", "--notes"])
-            .contains("0.3.0 has no notes"));
+            .contains("0.3.0 has no entry"));
     }
 
     #[test]
@@ -313,8 +313,8 @@ mod releases {
         let repo = Repo::new("bare");
         let text = "## 1.0.0\n\n### Added\n\n## 0.9.0\n\n[12]: https://example.org\n";
         repo.commit("CHANGELOG.md", text, "Start");
-        assert!(repo.error(&["1.0.0", "--notes"]).contains("no notes"));
-        assert!(repo.error(&["0.9.0", "--notes"]).contains("no notes"));
+        assert!(repo.error(&["1.0.0", "--notes"]).contains("no entry"));
+        assert!(repo.error(&["0.9.0", "--notes"]).contains("no entry"));
         let both = repo.ply(&["--since", "0.1.0", "--notes"]);
         assert_eq!(both.status.code(), Some(2));
     }
@@ -332,6 +332,30 @@ mod releases {
         repo.git(&["mv", "CHANGELOG.md", "CHANGES.md"]);
         repo.git(&["commit", "-q", "-m", "Again (#4)"]);
         assert_eq!(credits(&repo.json(&[])), [Some(3), Some(2), Some(1)]);
+    }
+
+    // The name's first owner isn't where this file's history starts.
+    #[test]
+    fn a_changelog_that_gets_its_old_name_back_keeps_its_authors() {
+        let repo = Repo::new("back");
+        let body = "# History\n\nWhat changed in each version of this project.\n\n## 1.0.0\n\n";
+        repo.commit("CHANGELOG.md", &format!("{body}- One.\n"), "One (#1)");
+        repo.git(&["mv", "CHANGELOG.md", "HISTORY.md"]);
+        repo.git(&["commit", "-q", "-m", "Move it (#2)"]);
+        let three = format!("{body}- Three.\n- One.\n");
+        repo.commit("HISTORY.md", &three, "Three (#3)");
+        repo.git(&["mv", "HISTORY.md", "CHANGELOG.md"]);
+        repo.git(&["commit", "-q", "-m", "Move it back (#4)"]);
+        assert_eq!(credits(&repo.json(&[])), [Some(3), Some(1)]);
+    }
+
+    #[test]
+    fn a_tag_opens_its_release_also_when_the_heading_is_shorter() {
+        let repo = Repo::new("short");
+        repo.commit("CHANGELOG.md", "## 1.2\n\n- One.\n", "One (#1)");
+        repo.git(&["tag", "v1.2.0"]);
+        assert_eq!(repo.text(&["v1.2.0", "--notes"]), "- One.\n");
+        assert!(repo.error(&["latest"]).contains("no release `latest`"));
     }
 
     fn credits(log: &Value) -> Vec<Option<u64>> {

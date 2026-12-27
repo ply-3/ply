@@ -43,30 +43,53 @@ pub struct ReleaseLog {
     pub changelog: Option<String>,
     pub history: HistoryState,
     pub releases: Vec<Release>,
-    /// The changelog's link definitions, as `[label]: address` lines. An entry
-    /// taken out of the file needs them to keep its links.
+    /// The changelog's link definitions. An entry taken out of the file needs
+    /// them to keep its links.
     #[serde(skip)]
-    pub links: Vec<LinkDefinition>,
+    pub links: Links,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LinkDefinition {
-    label: String,
-    line: String,
-}
+/// The lines of a changelog that define links, such as `[12]: https://…`, by
+/// their labels.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Links(HashMap<String, String>);
 
-/// `text`, followed by the definitions that it uses and doesn't hold.
-pub fn with_links(text: &str, links: &[LinkDefinition]) -> String {
-    let lower = text.to_lowercase();
-    let used: Vec<&str> = (links.iter())
-        .filter(|link| lower.contains(&format!("[{}]", link.label)))
-        .map(|link| link.line.as_str())
-        .filter(|line| !text.contains(line))
-        .collect();
-    if used.is_empty() {
-        return text.to_string();
+impl Links {
+    fn of(text: &str) -> Self {
+        let parser = Parser::new_ext(text, MARKDOWN_OPTIONS);
+        let lines = (parser.reference_definitions().iter()).filter_map(|(label, link)| {
+            let line = text.get(link.span.clone())?.trim();
+            Some((Self::key(label), line.to_string()))
+        });
+        Self(lines.collect())
     }
-    format!("{text}\n\n{}", used.join("\n"))
+
+    /// Markdown ignores the case and the spacing of a label.
+    fn key(label: &str) -> String {
+        let words: Vec<&str> = label.split_whitespace().collect();
+        words.join(" ").to_lowercase()
+    }
+
+    /// `text`, followed by the definitions that it uses and doesn't hold.
+    pub fn add_to(&self, text: &str) -> String {
+        let mut used: Vec<&str> = Vec::new();
+        for label in text
+            .split('[')
+            .skip(1)
+            .filter_map(|rest| rest.split(']').next())
+        {
+            let Some(line) = self.0.get(&Self::key(label)) else {
+                continue;
+            };
+            if !used.contains(&line.as_str()) && !text.contains(line) {
+                used.push(line);
+            }
+        }
+        if used.is_empty() {
+            return text.to_string();
+        }
+        format!("{text}\n\n{}", used.join("\n"))
+    }
 }
 
 /// How much of the git history the log could read.
@@ -286,7 +309,7 @@ pub struct Edit {
 /// Joins a changelog, as its path and text, to the history.
 pub fn release_log(changelog: Option<(&str, &str)>, history: &History) -> ReleaseLog {
     let text = changelog.map_or("", |(_, text)| text);
-    let links = link_definitions(text);
+    let links = Links::of(text);
     let tags = VersionTags::of(&history.tags);
     let mut releases: Vec<Release> = (read_changelog(text).into_iter())
         .map(|section| section.release(&tags, history.state, &links))
@@ -331,18 +354,27 @@ impl<'a> VersionTags<'a> {
         Self(tags)
     }
 
-    /// The tag with the same spelling, or else with the same version, as
-    /// `v1.2.0` is for a heading that says 1.2.
+    /// The tag with the same spelling, or else a more exact one, as `v1.2.0` is
+    /// for a heading that says 1.2. The tag `v1.2` says too little for a
+    /// heading that says 1.2.0, because a project can move it to 1.2.1.
     fn find(&self, version: &str) -> Option<&'a Tag> {
         let same = |(other, _): &&(&str, &Tag)| *other == version;
         let key = version_key(version);
         (self.0.iter().find(same))
-            .or_else(|| self.0.iter().find(|(other, _)| version_key(other) == key))
+            .or_else(|| {
+                (self.0.iter())
+                    .find(|(other, _)| other.len() > version.len() && version_key(other) == key)
+            })
             .map(|(_, tag)| *tag)
     }
 }
 
-/// The same text for every spelling of one version: 1.2 is 1.2.0.
+/// Whether two spellings name one version, as 1.2 and 1.2.0 do.
+pub fn is_same_version(a: &str, b: &str) -> bool {
+    version_key(a) == version_key(b)
+}
+
+/// The same text for every spelling of one version.
 fn version_key(version: &str) -> String {
     let mut parts = numbers(version).unwrap_or_default();
     parts.resize(4, 0);
@@ -418,12 +450,12 @@ fn credit_entries(releases: &mut [Release], text: &str, history: &History) {
         }
     }
     for entry in releases.iter_mut().flat_map(|r| &mut r.entries) {
-        let named = named_pull_request(&entry.text)
-            .and_then(|(text, number)| Some((text.to_string(), *pulls.get(&number)?)));
-        if let Some((text, commit)) = named {
-            entry.text = text;
-            entry.commit = Some(commit.clone());
-            continue;
+        if let Some((text, number)) = own_pull_request(&entry.text) {
+            if let Some(commit) = pulls.get(&number) {
+                entry.text = text;
+                entry.commit = Some((*commit).clone());
+                continue;
+            }
         }
         let line = lines.get(entry.line - 1).copied().unwrap_or_default();
         entry.commit = edits
@@ -436,10 +468,50 @@ fn credit_entries(releases: &mut [Release], text: &str, history: &History) {
     }
 }
 
-/// Splits `Text. (#12)` into the text and the number.
-fn named_pull_request(text: &str) -> Option<(&str, u64)> {
-    let (text, number) = text.strip_suffix(')')?.rsplit_once("(#")?;
-    Some((text.trim_end(), number.parse().ok()?))
+/// Splits `Text. (#12)` into the text and the number of the pull request that
+/// made the whole change. With a list or a second paragraph below, a number at
+/// the end is about that part, so only the first line counts.
+fn own_pull_request(text: &str) -> Option<(String, u64)> {
+    let first = text.find('\n').unwrap_or(text.len());
+    let nested = text[first..].lines().any(|line| {
+        let line = line.trim_start();
+        let word = line.split(' ').next().unwrap_or_default();
+        let number = word.strip_suffix(['.', ')']).unwrap_or_default();
+        matches!(word, "-" | "*" | "+")
+            || (!number.is_empty() && number.bytes().all(|b| b.is_ascii_digit()))
+    }) || text.contains("\n\n");
+    let (head, rest) = text.split_at(if nested { first } else { text.len() });
+    let (before, label) = last_group(head)?;
+    // release-please writes the commit after the pull request.
+    let is_commit = label.len() >= 7 && label.bytes().all(|b| b.is_ascii_hexdigit());
+    let (before, label) = if is_commit {
+        last_group(before)?
+    } else {
+        (before, label)
+    };
+    let number = label.strip_prefix('#')?.parse().ok()?;
+    Some((format!("{before}{rest}"), number))
+}
+
+/// Splits `Text (label)` or `Text ([label](address))` into its two parts.
+fn last_group(text: &str) -> Option<(&str, &str)> {
+    let inner = text.trim_end().strip_suffix(')')?;
+    let (before, label) = match inner.strip_suffix(')') {
+        Some(link) => link.rsplit_once("](")?.0.rsplit_once("([")?,
+        None => inner.rsplit_once('(')?,
+    };
+    Some((before.trim_end(), label))
+}
+
+/// Every number that a text writes as `#12` or in the address of a pull
+/// request.
+fn pull_requests_in(text: &str) -> impl Iterator<Item = u64> + '_ {
+    (text.split('#').skip(1))
+        .chain(text.split("/pull/").skip(1))
+        .filter_map(|rest| {
+            let end = rest.find(|c: char| !c.is_ascii_digit());
+            rest[..end.unwrap_or(rest.len())].parse().ok()
+        })
 }
 
 /// Gives each release the commits that reached the branch after the tag before
@@ -452,11 +524,19 @@ fn count_changes(releases: &mut Vec<Release>, version_tags: &VersionTags, histor
     let mut tags: Vec<(usize, &str, &Tag)> = (version_tags.0.iter())
         .filter_map(|(version, tag)| Some((*place.get(tag.commit.as_str())?, *version, *tag)))
         .collect();
-    tags.sort_by_key(|(at, _, _)| *at);
+    // Of the tags on one commit, a release names it better than its candidate.
+    tags.sort_by(|(a, one, _), (b, other, _)| {
+        (a.cmp(b))
+            .then_with(|| compare_versions(other, one))
+            .then_with(|| other.len().cmp(&one.len()))
+    });
+    let entries = || releases.iter().flat_map(|release| &release.entries);
+    let named: HashSet<u64> = entries()
+        .flat_map(|entry| pull_requests_in(&entry.text))
+        .collect();
     let described: Option<HashSet<String>> = history.changelog_edits.as_ref().map(|edits| {
-        let named = releases.iter().flat_map(|release| &release.entries);
         (edits.iter().map(|edit| edit.commit.clone()))
-            .chain(named.filter_map(|entry| Some(entry.commit.as_ref()?.commit.clone())))
+            .chain(entries().filter_map(|entry| Some(entry.commit.as_ref()?.commit.clone())))
             .collect()
     });
     let changes = |range: Range<usize>| {
@@ -464,6 +544,7 @@ fn count_changes(releases: &mut Vec<Release>, version_tags: &VersionTags, histor
         let quiet = described.as_ref().map(|described| {
             (commits.iter())
                 .filter(|commit| !described.contains(&commit.commit))
+                .filter(|commit| !commit.pull_request.is_some_and(|n| named.contains(&n)))
                 .cloned()
                 .collect()
         });
@@ -609,12 +690,7 @@ struct Section {
 }
 
 impl Section {
-    fn release(
-        self,
-        tags: &VersionTags,
-        history: HistoryState,
-        links: &[LinkDefinition],
-    ) -> Release {
+    fn release(self, tags: &VersionTags, history: HistoryState, links: &Links) -> Release {
         let tag = (self.version.as_deref()).and_then(|version| tags.find(version));
         let state = match (&self.version, tag, history) {
             (None, _, _) => ReleaseState::Unreleased,
@@ -627,7 +703,7 @@ impl Section {
             tag: tag.cloned(),
             line: Some(self.line),
             yanked: self.yanked,
-            notes: Some(with_links(&self.notes, links)),
+            notes: Some(links.add_to(&self.notes)),
             entries: self.entries,
             ..Release::new(self.version, state)
         }
@@ -718,19 +794,6 @@ fn close(sections: &mut [Section], text: &str, open: Option<usize>, end: usize) 
     if let (Some(section), Some(start)) = (sections.last_mut(), open) {
         section.notes = text.get(start..end).unwrap_or_default().trim().to_string();
     }
-}
-
-fn link_definitions(text: &str) -> Vec<LinkDefinition> {
-    let parser = Parser::new_ext(text, MARKDOWN_OPTIONS);
-    let mut links: Vec<(usize, LinkDefinition)> = (parser.reference_definitions().iter())
-        .filter_map(|(label, link)| {
-            let line = text.get(link.span.clone())?.trim().to_string();
-            let label = label.to_lowercase();
-            Some((link.span.start, LinkDefinition { label, line }))
-        })
-        .collect();
-    links.sort_by_key(|(at, _)| *at);
-    links.into_iter().map(|(_, link)| link).collect()
 }
 
 fn top_blocks(text: &str) -> Vec<Top> {
@@ -1274,6 +1337,64 @@ First.
     }
 
     #[test]
+    fn a_commit_that_an_entry_names_anywhere_is_not_listed_as_unnamed() {
+        let text = "\
+## Unreleased
+
+- Parser:
+  - fix a (#5)
+  - fix b (#6)
+- fix c ([#7](https://example.org/pull/7)) ([abc1234](https://example.org/commit/abc1234))
+- d and e (#8, #9)
+- Whole change (#4)
+  - a detail
+";
+        let branch = [
+            ("j", "Write (#10)"),
+            ("i", "I (#9)"),
+            ("h", "H (#8)"),
+            ("g", "G (#7)"),
+            ("f", "F (#6)"),
+            ("e", "E (#5)"),
+            ("d", "D (#4)"),
+            ("c", "C (#3)"),
+            ("a", "A"),
+        ];
+        let history = history(vec![tag("v0.1.0", "a")], &branch, &["j"]);
+        let log = log(text, &history);
+        let release = &log.releases[0];
+        let quiet: Vec<_> = (release.without_entry.iter().flatten())
+            .map(|commit| commit.pull_request)
+            .collect();
+        assert_eq!(quiet, [Some(3)]);
+        let shown: Vec<_> = (release.entries.iter())
+            .map(|e| (e.commit.as_ref().and_then(|c| c.pull_request), &e.text[..]))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                // Each part names its own, so nothing names the whole.
+                (None, "Parser:\n- fix a (#5)\n- fix b (#6)"),
+                (Some(7), "fix c"),
+                (None, "d and e (#8, #9)"),
+                (Some(4), "Whole change\n- a detail"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_release_names_its_commit_better_than_its_candidate() {
+        let branch = [("c", "Three"), ("b", "Two"), ("a", "One")];
+        let tags = vec![
+            tag("v1.0.0", "a"),
+            tag("v1.1.0-rc.1", "b"),
+            tag("v1.1.0", "b"),
+        ];
+        let log = release_log(None, &history(tags, &branch, &[]));
+        assert_eq!(log.releases[0].previous_tag.as_deref(), Some("v1.1.0"));
+    }
+
+    #[test]
     fn work_that_two_versions_share_belongs_to_neither() {
         let branch = [("c", "Three"), ("b", "Two"), ("a", "One")];
         for text in [
@@ -1292,6 +1413,11 @@ First.
         let one = log("## 1.2.0\n\n- a\n", &moved);
         assert_eq!(one.releases[0].tag.as_ref().unwrap().name, "v1.2.0");
         assert_eq!(names(&one), ["1.2.0"]);
+        // The tag v1.2 moved on to 1.2.1, so 1.2.0 has no tag.
+        let ahead = history(vec![tag("v1.2", "b"), tag("v1.2.1", "b")], &branch, &[]);
+        let gone = log("## 1.2.1\n\n- b\n\n## 1.2.0\n\n- a\n", &ahead);
+        assert_eq!(names(&gone), ["1.2.1", "1.2.0"]);
+        assert_eq!(gone.releases[1].state, ReleaseState::Untagged);
         let short = history(vec![tag("v1.2.0", "b")], &branch, &[]);
         let two = log("## 1.2\n\n- a\n", &short);
         assert_eq!(names(&two), ["1.2"]);
@@ -1315,7 +1441,10 @@ First.
         let log = log(text, &History::default());
         let notes = log.releases[0].notes.as_deref().unwrap();
         assert_eq!(notes, "- See [#12][12].\n\n[12]: https://example.org/12");
-        assert!(with_links(&log.releases[0].entries[0].text, &log.links).ends_with("/12"));
+        assert!(log
+            .links
+            .add_to(&log.releases[0].entries[0].text)
+            .ends_with("/12"));
     }
 
     #[test]

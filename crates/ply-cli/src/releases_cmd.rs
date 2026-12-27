@@ -12,7 +12,7 @@ use std::process::ExitCode;
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
 use ply_core::releases::{
-    compare_versions, is_version, release_log, with_links, ChangeKind, Commit, Edit, Entry,
+    compare_versions, is_same_version, is_version, release_log, ChangeKind, Commit, Edit, Entry,
     History, HistoryState, Release, ReleaseLog, ReleaseState, Tag, CHANGELOG_NAMES,
 };
 use ply_core::{Authority, KnowledgeGraph, PlyConfig};
@@ -76,7 +76,7 @@ pub(super) fn cmd_releases(root: &Path, args: ReleasesCommand) -> Result<ExitCod
             let notes = (release.notes.as_deref()).filter(|_| !release.entries.is_empty());
             match notes {
                 Some(notes) => println!("{notes}"),
-                None => bail!("{} has no notes in the changelog", release.name()),
+                None => bail!("{} has no entry in the changelog", release.name()),
             }
         }
     } else if args.json {
@@ -102,10 +102,21 @@ fn pick(log: &mut ReleaseLog, version: &str) -> Result<()> {
     let newest = (log.releases.iter())
         .find_map(|release| release.version.clone())
         .map(|newest| format!(". The newest one is {newest}"));
-    log.releases.retain(|release| match &release.version {
+    // The exact spelling first, because a changelog can have 1.2 and 1.2.0.
+    let exact = |release: &Release| match &release.version {
         Some(version) => version == wanted,
         None => version.eq_ignore_ascii_case("unreleased"),
-    });
+    };
+    let close = |release: &Release| {
+        is_version(wanted)
+            && (release.version.as_deref()).is_some_and(|other| is_same_version(other, wanted))
+    };
+    let found =
+        (log.releases.iter().position(exact)).or_else(|| log.releases.iter().position(close));
+    log.releases = found
+        .map(|at| log.releases.swap_remove(at))
+        .into_iter()
+        .collect();
     if log.releases.is_empty() {
         bail!(
             "no release `{}` in the changelog or the tags{}",
@@ -240,22 +251,26 @@ fn read_edits(root: &Path, path: &str) -> Option<Vec<Edit>> {
     let mut path = path.to_string();
     for _ in 0..=RENAMES {
         let spec = format!(":(literal){path}");
-        edits.extend(patches(root, &["log", "--first-parent", &from], &[&spec])?);
-        // The oldest commit added the file, or moved it from another name.
-        let Some(oldest) = edits.last_mut() else {
+        let mut patches = read_patches(root, &["log", "--first-parent", &from], &[&spec])?;
+        // The newest commit that moved the file here from another name. Older
+        // ones are about a file that had this name before.
+        let moved = (patches.iter().enumerate())
+            .filter(|(_, patch)| patch.creates)
+            .find_map(|(at, patch)| {
+                let parent = format!("{}^1", patch.edit.commit);
+                let before = old_name(root, &parent, &patch.edit.commit, &path)?;
+                Some((at, parent, before))
+            });
+        let Some((at, parent, before)) = moved else {
+            edits.extend(patches.into_iter().map(|patch| patch.edit));
             break;
         };
-        let parent = format!("{}^1", oldest.commit);
-        let Some(before) = old_name(root, &parent, &oldest.commit, &path) else {
-            break;
-        };
-        let specs = [spec, format!(":(literal){before}")];
-        let moved = patches(
-            root,
-            &["log", "-1", "--first-parent", "-M", &oldest.commit],
-            &[&specs[0], &specs[1]],
-        )?;
-        *oldest = moved.into_iter().next()?;
+        patches.truncate(at + 1);
+        let commit = patches.pop()?.edit.commit;
+        edits.extend(patches.into_iter().map(|patch| patch.edit));
+        let old = format!(":(literal){before}");
+        let command = ["log", "-1", "--first-parent", "-M", &commit];
+        edits.push(read_patches(root, &command, &[&spec, &old])?.pop()?.edit);
         (from, path) = (parent, before);
     }
     Some(edits)
@@ -290,7 +305,7 @@ fn old_name(root: &Path, parent: &str, commit: &str, path: &str) -> Option<Strin
 /// Runs a `git log` command for its patches. A merge is compared with its first
 /// parent, so an entry from a branch belongs to the merge, which names the pull
 /// request. The options undo what a person's settings change in the output.
-fn patches(root: &Path, command: &[&str], specs: &[&str]) -> Option<Vec<Edit>> {
+fn read_patches(root: &Path, command: &[&str], specs: &[&str]) -> Option<Vec<Patch>> {
     let settings = ["-c", "log.showRoot=true", "-c", "log.diffMerges=separate"];
     let format = [
         "-m",
@@ -306,17 +321,34 @@ fn patches(root: &Path, command: &[&str], specs: &[&str]) -> Option<Vec<Edit>> {
         "--",
     ];
     let args = [&settings[..], command, &format[..], specs].concat();
-    Some(parse_edits(&String::from_utf8_lossy(&git(root, &args)?)))
+    Some(parse_patches(&String::from_utf8_lossy(&git(root, &args)?)))
+}
+
+struct Patch {
+    edit: Edit,
+    /// Whether the commit adds the file, new or under a new name.
+    creates: bool,
 }
 
 /// Reads patches with no context lines. Each hunk says how many lines it
 /// removes and adds, so a changelog that quotes a patch can't be read as one.
-fn parse_edits(patches: &str) -> Vec<Edit> {
-    let mut edits: Vec<Edit> = Vec::new();
+fn parse_patches(text: &str) -> Vec<Patch> {
+    let mut patches: Vec<Patch> = Vec::new();
     let mut left = (0usize, 0usize);
-    for line in patches.lines() {
-        let Some(edit) = edits.last_mut() else {
-            edits.extend(line.strip_prefix("commit ").map(new_edit));
+    for line in text.lines() {
+        if left == (0, 0) {
+            if let Some(id) = line.strip_prefix("commit ") {
+                patches.push(Patch {
+                    edit: Edit {
+                        commit: id.to_string(),
+                        ..Edit::default()
+                    },
+                    creates: false,
+                });
+                continue;
+            }
+        }
+        let Some(Patch { edit, creates }) = patches.last_mut() else {
             continue;
         };
         if left.0 > 0 && line.starts_with('-') {
@@ -327,18 +359,11 @@ fn parse_edits(patches: &str) -> Vec<Edit> {
             left.1 -= 1;
         } else if let Some(hunk) = line.strip_prefix("@@ -") {
             left = hunk_size(hunk).unwrap_or_default();
-        } else if let Some(id) = line.strip_prefix("commit ") {
-            edits.push(new_edit(id));
+        } else if line.starts_with("new file mode ") {
+            *creates = true;
         }
     }
-    edits
-}
-
-fn new_edit(id: &str) -> Edit {
-    Edit {
-        commit: id.to_string(),
-        ..Edit::default()
-    }
+    patches
 }
 
 /// Reads `3,2 +4 @@` as 2 lines removed and 1 added.
@@ -373,7 +398,7 @@ fn add_html(root: &Path, log: &mut ReleaseLog) -> Result<()> {
         authority: Authority::Advisory,
     };
     for entry in log.releases.iter_mut().flat_map(|r| &mut r.entries) {
-        entry.html = Some(render_markdown(&with_links(&entry.text, &log.links), &cx));
+        entry.html = Some(render_markdown(&log.links.add_to(&entry.text), &cx));
     }
     Ok(())
 }
